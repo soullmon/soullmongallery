@@ -1,0 +1,737 @@
+import React, { useEffect, useState } from 'react';
+import { X, Truck, MapPin, ShieldCheck, Package, Printer, CheckCircle2 } from 'lucide-react';
+import { api } from '../api';
+import { formatIdr } from '../assets';
+import type {
+  Artwork,
+  AuthSessionUser,
+  Order,
+  ShippingMethod,
+  ShippingQuote,
+  SystemSettings,
+} from '../../shared/types';
+import { ArtworkImage } from './ArtworkImage';
+
+interface CheckoutModalProps {
+  open: boolean;
+  onClose: () => void;
+  artwork: Artwork | null;
+  cartArtworks?: Artwork[];
+  mode: 'direct' | 'buy_now' | 'settle_order' | 'cart';
+  auctionId?: string;
+  buyNowPrice?: number;
+  existingOrder?: Order | null;
+  settings: SystemSettings;
+  user: AuthSessionUser | null;
+  onRequireAuth: () => void;
+  onCompleted: (order: Order, purchasedArtworkIds?: string[]) => void;
+}
+
+const CITIES = [
+  'Jabodetabek (Greater Jakarta)',
+  'Java (Bandung / Surabaya / Yogyakarta)',
+  'Bali & Nusa Tenggara',
+  'Sumatra & Kalimantan',
+  'Sulawesi & Eastern Indonesia',
+  'International (DHL / Art Freight)',
+];
+
+export const CheckoutModal: React.FC<CheckoutModalProps> = ({
+  open,
+  onClose,
+  artwork,
+  cartArtworks = [],
+  mode,
+  auctionId,
+  buyNowPrice,
+  existingOrder,
+  settings,
+  user,
+  onRequireAuth,
+  onCompleted,
+}) => {
+  const [buyerName, setBuyerName] = useState(user?.name || '');
+  const [buyerEmail, setBuyerEmail] = useState(user?.email || '');
+  const [buyerPhone, setBuyerPhone] = useState('');
+  const [shippingMethod, setShippingMethod] = useState<ShippingMethod>('cargo_volumetric');
+  const [destinationCity, setDestinationCity] = useState('Jabodetabek (Greater Jakarta)');
+  const [address, setAddress] = useState('');
+  const [woodenCrateSelected, setWoodenCrateSelected] = useState(true);
+  const [insuranceSelected, setInsuranceSelected] = useState(true);
+  const [pickupDate, setPickupDate] = useState('2026-12-15');
+  const [pickupSlot, setPickupSlot] = useState('10:00 - 13:00 WIB');
+  const [paymentMethod, setPaymentMethod] = useState(
+    settings.paymentMethods.find((p) => p.enabled)?.id || 'va_bca'
+  );
+  const [quote, setQuote] = useState<ShippingQuote | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
+  const [completedCartResult, setCompletedCartResult] = useState<{
+    orders: Order[];
+    grandTotal: number;
+  } | null>(null);
+
+  const activeItems: Artwork[] =
+    mode === 'cart' ? cartArtworks : artwork ? [artwork] : [];
+
+  useEffect(() => {
+    if (user) {
+      setBuyerName((prev) => prev || user.name);
+      setBuyerEmail((prev) => prev || user.email);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (!open || activeItems.length === 0) return;
+    setCompletedOrder(null);
+    setCompletedCartResult(null);
+    setError('');
+    const declaredValue =
+      mode === 'cart'
+        ? activeItems.reduce((sum, item) => sum + item.priceIdr, 0)
+        : mode === 'buy_now' && buyNowPrice
+          ? buyNowPrice
+          : existingOrder
+            ? existingOrder.itemPrice
+            : activeItems[0].priceIdr;
+
+    api
+      .calculateShipping({
+        ...(mode === 'cart'
+          ? { artworkIds: activeItems.map((a) => a.id) }
+          : { artworkId: activeItems[0].id }),
+        method: shippingMethod,
+        destinationCity,
+        woodenCrateSelected,
+        insuranceSelected,
+        declaredValue,
+      })
+      .then(setQuote)
+      .catch(() => undefined);
+  }, [
+    open,
+    artwork,
+    cartArtworks,
+    mode,
+    buyNowPrice,
+    existingOrder,
+    shippingMethod,
+    destinationCity,
+    woodenCrateSelected,
+    insuranceSelected,
+  ]);
+
+  if (!open || activeItems.length === 0) return null;
+
+  const primaryArtwork = activeItems[0];
+  const itemPrice =
+    mode === 'cart'
+      ? activeItems.reduce((sum, item) => sum + item.priceIdr, 0)
+      : mode === 'buy_now' && buyNowPrice
+        ? buyNowPrice
+        : existingOrder
+          ? existingOrder.itemPrice
+          : primaryArtwork.priceIdr;
+  const depositApplied = existingOrder?.depositApplied || 0;
+  const shippingCost = quote?.totalShippingCost ?? 0;
+  const grandTotal = Math.max(0, itemPrice - depositApplied + shippingCost);
+
+  const handleConfirmAndPay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) {
+      onRequireAuth();
+      return;
+    }
+    setError('');
+    setSubmitting(true);
+    try {
+      const shippingPayload = {
+        method: shippingMethod,
+        destinationCity,
+        address: shippingMethod === 'self_pickup' ? settings.pickupAddress : address,
+        woodenCrateSelected,
+        insuranceSelected,
+        pickupDate: shippingMethod === 'self_pickup' ? pickupDate : undefined,
+        pickupSlot: shippingMethod === 'self_pickup' ? pickupSlot : undefined,
+      };
+
+      if (mode === 'cart') {
+        const res = await api.createCartOrders({
+          artworkIds: activeItems.map((a) => a.id),
+          buyerName,
+          buyerEmail,
+          buyerPhone,
+          paymentMethod,
+          shipping: shippingPayload,
+        });
+        setCompletedCartResult({ orders: res.orders, grandTotal: res.grandTotal });
+        onCompleted(
+          res.orders[0],
+          res.orders.map((o) => o.artworkId)
+        );
+      } else if (mode === 'settle_order' && existingOrder) {
+        const res = await api.payOrder(existingOrder.id, {
+          paymentMethod,
+          buyerPhone,
+          shipping: shippingPayload,
+        });
+        setCompletedOrder(res.order);
+        onCompleted(res.order, [res.order.artworkId]);
+      } else if (mode === 'buy_now' && auctionId) {
+        const created = await api.buyItNow(auctionId, {
+          buyerName,
+          buyerEmail,
+          buyerPhone,
+          paymentMethod,
+          shipping: shippingPayload,
+        });
+        const paid = await api.payOrder(created.order.id, { paymentMethod });
+        setCompletedOrder(paid.order);
+        onCompleted(paid.order, [paid.order.artworkId]);
+      } else {
+        const created = await api.createDirectOrder({
+          artworkId: primaryArtwork.id,
+          buyerName,
+          buyerEmail,
+          buyerPhone,
+          paymentMethod,
+          shipping: shippingPayload,
+        });
+        const paid = await api.payOrder(created.order.id, { paymentMethod });
+        setCompletedOrder(paid.order);
+        onCompleted(paid.order, [paid.order.artworkId]);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to process checkout.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <div className="bg-white border border-stone-200 w-full max-w-4xl max-h-[92vh] overflow-y-auto relative shadow-2xl">
+        <button
+          onClick={onClose}
+          aria-label="Close checkout"
+          className="no-print absolute top-5 right-5 text-stone-500 hover:text-stone-900 p-1.5"
+        >
+          <X className="w-5 h-5" />
+        </button>
+
+        {completedCartResult ? (
+          <div className="p-8 md:p-10 space-y-6">
+            <div className="flex items-start gap-4 border-b border-stone-200 pb-6">
+              <CheckCircle2 className="w-8 h-8 text-emerald-700 shrink-0 mt-1" />
+              <div>
+                <p className="text-xs uppercase tracking-widest text-stone-500 tabular-nums">
+                  Payment Confirmed · {completedCartResult.orders.length}{' '}
+                  {completedCartResult.orders.length === 1 ? 'Work' : 'Works'} Acquired
+                </p>
+                <h2 className="font-serif-display uppercase text-3xl font-semibold text-stone-900 mt-1">
+                  Cart Acquisition Confirmed
+                </h2>
+                <p className="text-sm text-stone-600 mt-1 tabular-nums">
+                  Gateway Reference:{' '}
+                  <span className="font-medium text-stone-900">
+                    {completedCartResult.orders[0]?.paymentGatewayRef}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <p className="text-xs uppercase tracking-widest text-stone-500">
+                Acquired Works & Order Codes
+              </p>
+              <div className="divide-y divide-stone-200 border border-stone-200 bg-[#FBF9F5]">
+                {completedCartResult.orders.map((ord) => (
+                  <div key={ord.id} className="p-4 flex items-center justify-between gap-4 text-sm">
+                    <div>
+                      <p className="text-xs text-stone-500 tabular-nums">{ord.orderCode}</p>
+                      <p className="font-serif-display uppercase text-lg font-medium text-stone-900">
+                        {ord.artworkTitle}
+                      </p>
+                    </div>
+                    <span className="font-semibold text-stone-900 tabular-nums">
+                      {formatIdr(ord.totalAmount)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="border-t border-stone-200 pt-4 flex items-center justify-between">
+              <span className="text-sm text-stone-600">Total Paid</span>
+              <span className="tabular-nums text-2xl font-semibold text-stone-900">
+                {formatIdr(completedCartResult.grandTotal)}
+              </span>
+            </div>
+
+            <div className="no-print flex flex-wrap gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-2 border border-stone-300 px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-stone-800 hover:bg-stone-100"
+              >
+                <Printer className="w-4 h-4" />
+                Print Receipt
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="bg-[#1C1917] text-white px-6 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A]"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        ) : completedOrder ? (
+          <div className="p-8 md:p-10 space-y-6">
+            <div className="flex items-start gap-4 border-b border-stone-200 pb-6">
+              <CheckCircle2 className="w-8 h-8 text-emerald-700 shrink-0 mt-1" />
+              <div>
+                <p className="text-xs uppercase tracking-widest text-stone-500 tabular-nums">
+                  Payment Confirmed · {completedOrder.orderCode}
+                </p>
+                <h2 className="font-serif-display uppercase text-3xl font-semibold text-stone-900 mt-1">
+                  Artwork Acquisition Confirmed
+                </h2>
+                <p className="text-sm text-stone-600 mt-1">
+                  Gateway Reference:{' '}
+                  <span className="font-medium text-stone-900 tabular-nums">
+                    {completedOrder.paymentGatewayRef}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm">
+              <div className="bg-[#FBF9F5] border border-stone-200 p-5 space-y-2">
+                <p className="text-xs uppercase tracking-widest text-stone-500">Artwork Details</p>
+                <p className="font-serif-display uppercase text-xl font-medium text-stone-900">
+                  {completedOrder.artworkTitle}
+                </p>
+                <p className="text-stone-600">Collector: {completedOrder.buyerName}</p>
+                <p className="text-stone-600">Email: {completedOrder.buyerEmail}</p>
+              </div>
+
+              <div className="bg-[#FBF9F5] border border-stone-200 p-5 space-y-2">
+                <p className="text-xs uppercase tracking-widest text-stone-500">
+                  Logistics & Handover
+                </p>
+                <p className="font-medium text-stone-900">
+                  {completedOrder.shippingMethod === 'self_pickup'
+                    ? 'Studio Self-Pickup'
+                    : `Art Freight (${completedOrder.shippingDetails.destinationCity})`}
+                </p>
+                <p className="text-stone-600">{completedOrder.shippingDetails.address}</p>
+                {completedOrder.shippingMethod === 'self_pickup' ? (
+                  <p className="text-xs text-stone-700 tabular-nums">
+                    Schedule: {completedOrder.shippingDetails.pickupDate} ·{' '}
+                    {completedOrder.shippingDetails.pickupSlot}
+                  </p>
+                ) : (
+                  <p className="text-xs text-stone-700 tabular-nums">
+                    Chargeable Weight: {completedOrder.shippingDetails.chargeableWeightKg} kg ·{' '}
+                    {completedOrder.shippingDetails.woodenCrateSelected
+                      ? 'Includes Wooden Crate'
+                      : 'Standard Packaging'}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="border-t border-stone-200 pt-4 flex items-center justify-between">
+              <span className="text-sm text-stone-600">Total Paid</span>
+              <span className="tabular-nums text-2xl font-semibold text-stone-900">
+                {formatIdr(completedOrder.totalAmount)}
+              </span>
+            </div>
+
+            <div className="no-print flex flex-wrap gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-2 border border-stone-300 px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-stone-800 hover:bg-stone-100"
+              >
+                <Printer className="w-4 h-4" />
+                Print Receipt
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="bg-[#1C1917] text-white px-6 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A]"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleConfirmAndPay} className="grid grid-cols-1 lg:grid-cols-12">
+            {/* Left Form */}
+            <div className="lg:col-span-7 p-6 md:p-8 space-y-6 border-b lg:border-b-0 lg:border-r border-stone-200">
+              <div>
+                <p className="text-xs uppercase tracking-widest text-stone-500">
+                  {mode === 'cart'
+                    ? `Collector Cart Checkout (${activeItems.length} ${
+                        activeItems.length === 1 ? 'Work' : 'Works'
+                      })`
+                    : mode === 'settle_order'
+                      ? 'Auction Winner Settlement'
+                      : mode === 'buy_now'
+                        ? 'Instant Acquisition — Buy It Now'
+                        : 'Gallery Direct Purchase'}
+                </p>
+                <h2 className="font-serif-display uppercase text-2xl font-semibold text-stone-900 mt-1">
+                  Shipping, Crating & Payment
+                </h2>
+              </div>
+
+              {!user && (
+                <div className="bg-amber-50 border border-amber-200 p-4 flex items-center justify-between gap-4">
+                  <p className="text-xs text-amber-900">
+                    Sign in as a collector first so your order & COA are recorded in your account.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onRequireAuth}
+                    className="shrink-0 bg-[#1C1917] text-white px-4 py-2 text-xs font-medium"
+                  >
+                    Sign In / Register
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
+                    Recipient Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={buyerName}
+                    onChange={(e) => setBuyerName(e.target.value)}
+                    className="w-full border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-[#1E3A8A]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
+                    Phone / WhatsApp Number
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={buyerPhone}
+                    onChange={(e) => setBuyerPhone(e.target.value)}
+                    placeholder="+62 812-xxxx-xxxx"
+                    className="w-full border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-[#1E3A8A]"
+                  />
+                </div>
+              </div>
+
+              {/* Shipping Method */}
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-stone-600 mb-2.5">
+                  Artwork Delivery Method
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShippingMethod('cargo_volumetric')}
+                    className={`p-3.5 border text-left transition-colors ${
+                      shippingMethod === 'cargo_volumetric'
+                        ? 'border-[#1E3A8A] bg-blue-50/40'
+                        : 'border-stone-200 hover:border-stone-400'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+                      <Truck className="w-4 h-4 text-[#1E3A8A]" />
+                      Art Freight (Volumetric)
+                    </div>
+                    <p className="text-xs text-stone-500 mt-1">
+                      Automatic volumetric & actual weight quote.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShippingMethod('self_pickup')}
+                    className={`p-3.5 border text-left transition-colors ${
+                      shippingMethod === 'self_pickup'
+                        ? 'border-[#1E3A8A] bg-blue-50/40'
+                        : 'border-stone-200 hover:border-stone-400'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+                      <MapPin className="w-4 h-4 text-[#1E3A8A]" />
+                      Studio Self-Pickup
+                    </div>
+                    <p className="text-xs text-stone-500 mt-1">
+                      Collect directly by appointment at the studio.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {shippingMethod === 'cargo_volumetric' ? (
+                <div className="space-y-4 bg-[#FBF9F5] border border-stone-200 p-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-stone-700 mb-1">
+                        Destination Zone / City
+                      </label>
+                      <select
+                        value={destinationCity}
+                        onChange={(e) => setDestinationCity(e.target.value)}
+                        className="w-full border border-stone-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-[#1E3A8A]"
+                      >
+                        {CITIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="text-xs text-stone-600 flex flex-col justify-center">
+                      <span>
+                        Dimensions:{' '}
+                        <strong className="tabular-nums font-semibold">
+                          {mode === 'cart' && activeItems.length > 1
+                            ? `${activeItems.length} packaged items`
+                            : primaryArtwork.dimensions.label}
+                        </strong>
+                      </span>
+                      {quote && (
+                        <span className="mt-1 tabular-nums">
+                          Actual {quote.actualWeightKg} kg · Volumetric {quote.volumetricWeightKg} kg
+                          {' → '}
+                          <strong>{quote.chargeableWeightKg} kg</strong>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-stone-700 mb-1">
+                      Full Delivery Address
+                    </label>
+                    <textarea
+                      required
+                      rows={2}
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      placeholder="Street, building/house number, district, postal code"
+                      className="w-full border border-stone-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-[#1E3A8A]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <label className="flex items-start gap-2.5 p-3 bg-white border border-stone-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={woodenCrateSelected}
+                        onChange={(e) => setWoodenCrateSelected(e.target.checked)}
+                        className="mt-0.5 accent-[#1E3A8A]"
+                      />
+                      <span className="text-xs">
+                        <strong className="block text-stone-900 flex items-center gap-1">
+                          <Package className="w-3.5 h-3.5" /> Custom Wooden Crate
+                        </strong>
+                        <span className="text-stone-500">
+                          Museum foam-lined crate ({quote ? formatIdr(quote.woodenCrateCost) : '...'})
+                        </span>
+                      </span>
+                    </label>
+
+                    <label className="flex items-start gap-2.5 p-3 bg-white border border-stone-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={insuranceSelected}
+                        onChange={(e) => setInsuranceSelected(e.target.checked)}
+                        className="mt-0.5 accent-[#1E3A8A]"
+                      />
+                      <span className="text-xs">
+                        <strong className="block text-stone-900 flex items-center gap-1">
+                          <ShieldCheck className="w-3.5 h-3.5" /> Fine Art Insurance ({settings.insuranceRatePercent}%)
+                        </strong>
+                        <span className="text-stone-500">
+                          Full declared value coverage ({quote ? formatIdr(quote.insuranceCost) : '...'})
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4 bg-[#FBF9F5] border border-stone-200 p-4">
+                  <p className="text-xs text-stone-700">
+                    <strong>Studio Address:</strong> {settings.pickupAddress}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-stone-700 mb-1">
+                        Pickup Date
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={pickupDate}
+                        onChange={(e) => setPickupDate(e.target.value)}
+                        className="w-full border border-stone-300 bg-white px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-stone-700 mb-1">
+                        Studio Time Slot
+                      </label>
+                      <select
+                        value={pickupSlot}
+                        onChange={(e) => setPickupSlot(e.target.value)}
+                        className="w-full border border-stone-300 bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="10:00 - 13:00 WIB">10:00 - 13:00 WIB</option>
+                        <option value="13:00 - 16:00 WIB">13:00 - 16:00 WIB</option>
+                        <option value="16:00 - 18:00 WIB">16:00 - 18:00 WIB</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Payment Method */}
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-stone-600 mb-2.5">
+                  Payment Gateway Method
+                </p>
+                <div className="space-y-2">
+                  {settings.paymentMethods
+                    .filter((m) => m.enabled)
+                    .map((pm) => (
+                      <label
+                        key={pm.id}
+                        className={`flex items-start gap-3 p-3 border cursor-pointer ${
+                          paymentMethod === pm.id
+                            ? 'border-[#1E3A8A] bg-blue-50/30'
+                            : 'border-stone-200'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="paymentMethod"
+                          value={pm.id}
+                          checked={paymentMethod === pm.id}
+                          onChange={() => setPaymentMethod(pm.id)}
+                          className="mt-1 accent-[#1E3A8A]"
+                        />
+                        <div>
+                          <div className="text-sm font-medium text-stone-900">{pm.label}</div>
+                          <div className="text-xs text-stone-500">{pm.instructions}</div>
+                        </div>
+                      </label>
+                    ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Right Summary */}
+            <div className="lg:col-span-5 bg-[#FBF9F5] p-6 md:p-8 flex flex-col justify-between">
+              <div className="space-y-5">
+                <p className="text-xs uppercase tracking-widest text-stone-500">
+                  Acquisition Summary
+                </p>
+
+                <div className="space-y-3 border-b border-stone-200 pb-4">
+                  {activeItems.map((item) => (
+                    <div key={item.id} className="flex gap-4 items-center">
+                      <div className="w-16 h-16 shrink-0 overflow-hidden bg-stone-200">
+                        <ArtworkImage src={item.images[0]} alt={item.title} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] text-stone-500 tabular-nums">
+                          {item.accessionNumber}
+                        </p>
+                        <h3 className="font-serif-display uppercase text-base font-medium text-stone-900 truncate">
+                          {item.title}
+                        </h3>
+                        <p className="text-xs text-stone-600 truncate">{item.medium}</p>
+                      </div>
+                      {activeItems.length > 1 && (
+                        <span className="text-xs font-semibold text-stone-900 tabular-nums shrink-0">
+                          {formatIdr(item.priceIdr)}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <dl className="space-y-2.5 text-sm">
+                  <div className="flex justify-between">
+                    <dt className="text-stone-600">
+                      {activeItems.length > 1 ? 'Combined Artwork Value' : 'Artwork Value'}
+                    </dt>
+                    <dd className="tabular-nums font-medium text-stone-900">
+                      {formatIdr(itemPrice)}
+                    </dd>
+                  </div>
+                  {depositApplied > 0 && (
+                    <div className="flex justify-between text-emerald-700">
+                      <dt>Bid Bond Applied</dt>
+                      <dd className="tabular-nums">-{formatIdr(depositApplied)}</dd>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <dt className="text-stone-600">Freight / Pickup Fee</dt>
+                    <dd className="tabular-nums text-stone-900">
+                      {quote ? formatIdr(quote.baseShippingCost) : 'Rp 0'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-stone-600">Wooden Crate</dt>
+                    <dd className="tabular-nums text-stone-900">
+                      {quote ? formatIdr(quote.woodenCrateCost) : 'Rp 0'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-stone-600">Transit Insurance</dt>
+                    <dd className="tabular-nums text-stone-900">
+                      {quote ? formatIdr(quote.insuranceCost) : 'Rp 0'}
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="border-t border-stone-300 pt-4 flex justify-between items-baseline">
+                  <span className="text-sm font-semibold text-stone-900">Total Payment</span>
+                  <span className="tabular-nums text-2xl font-semibold text-stone-900">
+                    {formatIdr(grandTotal)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="pt-6 space-y-3">
+                {error && (
+                  <div className="text-xs text-red-700 bg-red-50 border border-red-200 p-3">
+                    {error}
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full bg-[#1E3A8A] text-white py-3.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1C1917] transition-colors disabled:opacity-50"
+                >
+                  {submitting ? 'Verifying Payment...' : 'Confirm & Pay Now'}
+                </button>
+                <p className="text-[11px] text-stone-500 leading-relaxed">
+                  {activeItems.length > 1
+                    ? `Certificates of Authenticity (${activeItems.length} COAs) are included with your acquisition delivery.`
+                    : `Certificate of Authenticity (COA) No. ${primaryArtwork.coa.certificateNo} is included with the artwork delivery.`}
+                </p>
+              </div>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,2273 @@
+import express from 'express';
+import path from 'path';
+import crypto from 'crypto';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import { createServer as createViteServer } from 'vite';
+import { loadDb, saveDb, withAuctionLock, LEGACY_CATEGORY_TO_ENGLISH } from './server/store';
+import {
+  extractBearerUser,
+  hashPassword,
+  rateLimit,
+  requireAdmin,
+  requireAuth,
+  sanitizeImageOrDocUrl,
+  sanitizeText,
+  signAuthToken,
+  verifyPassword,
+  type AuthenticatedRequest,
+} from './server/security';
+import {
+  addAuditLog,
+  buyItNowAtomic,
+  calculateShippingQuote,
+  createNotification,
+  placeBidAtomic,
+  settleAuctionAtomic,
+  startAuctionScheduler,
+} from './server/auctionEngine';
+import type {
+  AdminPermission,
+  Artwork,
+  ArtworkPreviewMode,
+  ArtworkPreviewSettings,
+  ArtworkStatus,
+  AuctionSession,
+  GalleryCategory,
+  Order,
+  ProvenanceEntry,
+  PublicCollectorEntry,
+  ResolvedPreviewMode,
+  ShippingMethod,
+  ShippingQuote,
+} from './shared/types';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+app.set('trust proxy', true);
+app.use(express.json({ limit: '15mb' }));
+
+const COA_DIR = path.resolve(__dirname, 'data', 'coa');
+if (!fs.existsSync(COA_DIR)) {
+  fs.mkdirSync(COA_DIR, { recursive: true });
+}
+const MEDIA_DIR = path.resolve(__dirname, 'data', 'media');
+if (!fs.existsSync(MEDIA_DIR)) {
+  fs.mkdirSync(MEDIA_DIR, { recursive: true });
+}
+
+// --- SSE Real-Time Broadcaster ---
+const sseClients = new Set<express.Response>();
+
+function broadcastSse(event: string, data: unknown): void {
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.write(payload);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}
+
+app.get('/api/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  sseClients.add(res);
+  res.write(`event: time_sync\ndata: ${JSON.stringify({ serverTime: Date.now() })}\n\n`);
+
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': keepalive\n\n');
+    } catch {
+      clearInterval(keepAlive);
+      sseClients.delete(res);
+    }
+  }, 20000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    sseClients.delete(res);
+  });
+});
+
+// --- Helper: sanitize public auction payload ---
+function toPublicAuction(auction: AuctionSession, userId?: string, myAutoBid?: number) {
+  const { reservePrice: _reserve, ...rest } = auction;
+  return {
+    ...rest,
+    reserveMet: auction.currentBid >= auction.reservePrice,
+    myAutoBidMax: userId ? myAutoBid ?? null : null,
+  };
+}
+
+// --- Public Catalog & Bootstrap ---
+app.get('/api/bootstrap', (req, res) => {
+  const db = loadDb();
+  const user = extractBearerUser(req);
+  const visibleArtworks = db.artworks.filter(
+    (a) => a.status !== 'draft' && a.status !== 'archived'
+  );
+  const publicAuctions = db.auctions
+    .filter((a) => a.status !== 'cancelled')
+    .map((auc) =>
+      toPublicAuction(
+        auc,
+        user?.id,
+        user ? db.autoBidLimits[auc.id]?.[user.id] : undefined
+      )
+    );
+
+  const collectors: PublicCollectorEntry[] = [];
+  const coveredArtworkIds = new Set<string>();
+
+  for (const order of db.orders) {
+    if (order.paymentStatus !== 'paid') continue;
+    const art = db.artworks.find((a) => a.id === order.artworkId);
+    coveredArtworkIds.add(order.artworkId);
+    collectors.push({
+      id: `col-ord-${order.id}`,
+      collectorName: order.buyerName,
+      city:
+        order.shippingMethod === 'self_pickup'
+          ? 'South Jakarta (Self-Pickup)'
+          : order.shippingDetails?.destinationCity || undefined,
+      artworkId: order.artworkId,
+      artworkTitle: art?.title || order.artworkTitle,
+      artworkYear: art?.year || new Date(order.createdAt).getFullYear().toString(),
+      artworkImage: art?.images[0] || order.artworkImage || '/gallery/featured.jpeg',
+      accessionNumber: art?.accessionNumber || order.orderCode,
+      acquisitionType: order.type,
+      acquiredYear: new Date(order.updatedAt || order.createdAt).getFullYear().toString(),
+      acquiredAt: order.updatedAt || order.createdAt,
+      certificateNo: art?.coa.certificateNo || '-',
+    });
+  }
+
+  for (const art of visibleArtworks) {
+    if (art.status !== 'sold' || coveredArtworkIds.has(art.id)) continue;
+    const lastProv =
+      art.provenance && art.provenance.length > 0
+        ? art.provenance[art.provenance.length - 1]
+        : null;
+    collectors.push({
+      id: `col-art-${art.id}`,
+      collectorName: lastProv?.holder || 'Private Collection',
+      artworkId: art.id,
+      artworkTitle: art.title,
+      artworkYear: art.year,
+      artworkImage: art.images[0] || '/gallery/featured.jpeg',
+      accessionNumber: art.accessionNumber,
+      acquisitionType: 'archive_provenance',
+      acquiredYear: lastProv?.year || art.year,
+      acquiredAt: art.updatedAt || art.createdAt,
+      certificateNo: art.coa.certificateNo,
+    });
+  }
+
+  collectors.sort((a, b) => {
+    const yearDiff = Number(b.acquiredYear || 0) - Number(a.acquiredYear || 0);
+    if (yearDiff !== 0) return yearDiff;
+    return (b.acquiredAt || '').localeCompare(a.acquiredAt || '');
+  });
+
+  res.json({
+    artworks: visibleArtworks,
+    auctions: publicAuctions,
+    collectors,
+    editorial: db.editorial,
+    settings: db.settings,
+    serverTime: Date.now(),
+  });
+});
+
+app.get('/api/coa/:certificateNo', (req, res) => {
+  const db = loadDb();
+  const certNo = sanitizeText(req.params.certificateNo, 80);
+  const artwork = db.artworks.find(
+    (a) => a.coa.certificateNo.toLowerCase() === certNo.toLowerCase()
+  );
+  if (!artwork) {
+    res.status(404).json({ error: 'Certificate number was not found in the archive.' });
+    return;
+  }
+  res.json({
+    verified: true,
+    accessionNumber: artwork.accessionNumber,
+    title: artwork.title,
+    artist: artwork.artist,
+    year: artwork.year,
+    medium: artwork.medium,
+    dimensions: artwork.dimensions.label,
+    coa: artwork.coa,
+    provenance: artwork.provenance,
+  });
+});
+
+function computeCombinedCartQuote(
+  artworks: Artwork[],
+  db: ReturnType<typeof loadDb>,
+  options: {
+    method: ShippingMethod;
+    destinationCity: string;
+    woodenCrateSelected: boolean;
+    insuranceSelected: boolean;
+  }
+): ShippingQuote {
+  const quotes = artworks.map((art) =>
+    calculateShippingQuote(art, db.settings, {
+      method: options.method,
+      destinationCity: options.destinationCity,
+      woodenCrateSelected: options.woodenCrateSelected,
+      insuranceSelected: options.insuranceSelected,
+      declaredValue: art.priceIdr,
+    })
+  );
+  const volumetricWeightKg = Number(
+    quotes.reduce((sum, q) => sum + q.volumetricWeightKg, 0).toFixed(2)
+  );
+  const actualWeightKg = Number(
+    quotes.reduce((sum, q) => sum + q.actualWeightKg, 0).toFixed(2)
+  );
+  const chargeableWeightKg = Number(
+    quotes.reduce((sum, q) => sum + q.chargeableWeightKg, 0).toFixed(2)
+  );
+  const baseShippingCost = quotes.reduce((sum, q) => sum + q.baseShippingCost, 0);
+  const woodenCrateCost = quotes.reduce((sum, q) => sum + q.woodenCrateCost, 0);
+  const insuranceCost = quotes.reduce((sum, q) => sum + q.insuranceCost, 0);
+  return {
+    method: options.method,
+    destinationCity: options.destinationCity,
+    volumetricWeightKg,
+    actualWeightKg,
+    chargeableWeightKg,
+    baseShippingCost,
+    woodenCrateSelected: options.woodenCrateSelected,
+    woodenCrateCost,
+    insuranceSelected: options.insuranceSelected,
+    insuranceCost,
+    totalShippingCost: baseShippingCost + woodenCrateCost + insuranceCost,
+  };
+}
+
+app.post('/api/shipping/calculate', (req, res) => {
+  const db = loadDb();
+  const {
+    artworkId,
+    artworkIds,
+    method,
+    destinationCity,
+    woodenCrateSelected,
+    insuranceSelected,
+    declaredValue,
+  } = req.body || {};
+
+  const shippingMethod: ShippingMethod =
+    method === 'self_pickup' ? 'self_pickup' : 'cargo_volumetric';
+  const cleanCity = sanitizeText(destinationCity, 80) || 'Jabodetabek (Greater Jakarta)';
+
+  if (Array.isArray(artworkIds) && artworkIds.length > 0) {
+    const selectedArtworks = artworkIds
+      .map((id: unknown) => db.artworks.find((a) => a.id === id))
+      .filter((a): a is Artwork => Boolean(a));
+    if (selectedArtworks.length === 0) {
+      res.status(404).json({ error: 'Artworks not found.' });
+      return;
+    }
+    const quote = computeCombinedCartQuote(selectedArtworks, db, {
+      method: shippingMethod,
+      destinationCity: cleanCity,
+      woodenCrateSelected: Boolean(woodenCrateSelected),
+      insuranceSelected: Boolean(insuranceSelected),
+    });
+    res.json(quote);
+    return;
+  }
+
+  const artwork = db.artworks.find((a) => a.id === artworkId);
+  if (!artwork) {
+    res.status(404).json({ error: 'Artwork not found.' });
+    return;
+  }
+
+  const quote = calculateShippingQuote(artwork, db.settings, {
+    method: shippingMethod,
+    destinationCity: cleanCity,
+    woodenCrateSelected: Boolean(woodenCrateSelected),
+    insuranceSelected: Boolean(insuranceSelected),
+    declaredValue:
+      typeof declaredValue === 'number' && declaredValue > 0 ? declaredValue : artwork.priceIdr,
+  });
+
+  res.json(quote);
+});
+
+// --- Auth & Account Endpoints ---
+app.get('/api/auth/status', (req, res) => {
+  const db = loadDb();
+  const user = extractBearerUser(req);
+  const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim());
+  const hasOwnerAccount = db.accounts.some((a) => a.role === 'owner');
+  res.json({
+    ownerConfigured: hasEnvPasscode || hasOwnerAccount,
+    envPasscodeActive: hasEnvPasscode,
+    user,
+  });
+});
+
+app.post(
+  '/api/auth/setup-owner',
+  rateLimit({ windowMs: 60000, max: 10, keyPrefix: 'setup_owner' }),
+  async (req, res) => {
+    const db = loadDb();
+    const hasEnvPasscode = Boolean(
+      process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim()
+    );
+    const existingOwner = db.accounts.find((a) => a.role === 'owner');
+    if (hasEnvPasscode || existingOwner) {
+      res.status(409).json({ error: 'Gallery owner account is already configured.' });
+      return;
+    }
+
+    const name = sanitizeText(req.body?.name, 80) || 'Gallery Owner';
+    const email = sanitizeText(req.body?.email, 120).toLowerCase() || 'owner@soullmongallery.id';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (password.length < 6) {
+      res.status(400).json({ error: 'Owner password must be at least 6 characters.' });
+      return;
+    }
+
+    const ownerId = `usr-owner-${crypto.randomBytes(4).toString('hex')}`;
+    const permissions: AdminPermission[] = ['catalog', 'auctions', 'editorial', 'orders', 'settings'];
+    db.accounts.push({
+      id: ownerId,
+      name,
+      email,
+      alias: 'Owner',
+      role: 'owner',
+      permissions,
+      passwordHash: hashPassword(password),
+      createdAt: new Date().toISOString(),
+    });
+
+    addAuditLog(db, {
+      actorId: ownerId,
+      actorName: name,
+      actorRole: 'owner',
+      action: 'OWNER_CLAIMED',
+      targetType: 'account',
+      targetId: ownerId,
+      details: `Initial owner account activated (${email}).`,
+    });
+    await saveDb();
+
+    const sessionUser = { id: ownerId, name, email, alias: 'Owner', role: 'owner' as const, permissions };
+    const token = signAuthToken(sessionUser);
+    res.json({ token, user: sessionUser });
+  }
+);
+
+app.post(
+  '/api/auth/admin-login',
+  rateLimit({ windowMs: 60000, max: 15, keyPrefix: 'admin_login' }),
+  async (req, res) => {
+    const db = loadDb();
+    const email = sanitizeText(req.body?.email, 120).toLowerCase();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    if (envPasscode && password === envPasscode) {
+      const ownerAccount = db.accounts.find((a) => a.role === 'owner');
+      const sessionUser = {
+        id: ownerAccount?.id || 'usr-owner-env',
+        name: ownerAccount?.name || 'Gallery Owner',
+        email: ownerAccount?.email || email || 'owner@soullmongallery.id',
+        alias: 'Owner',
+        role: 'owner' as const,
+        permissions: ['catalog', 'auctions', 'editorial', 'orders', 'settings'] as AdminPermission[],
+      };
+      addAuditLog(db, {
+        actorId: sessionUser.id,
+        actorName: sessionUser.name,
+        actorRole: 'owner',
+        action: 'ADMIN_LOGIN',
+        targetType: 'session',
+        targetId: sessionUser.id,
+        details: 'CMS signed in using environment passcode.',
+      });
+      await saveDb();
+      res.json({ token: signAuthToken(sessionUser), user: sessionUser });
+      return;
+    }
+
+    const account = db.accounts.find(
+      (a) => (a.role === 'owner' || a.role === 'staff') && (!email || a.email === email)
+    );
+    if (!account || !verifyPassword(password, account.passwordHash)) {
+      res.status(401).json({ error: 'Invalid CMS email or password.' });
+      return;
+    }
+
+    const sessionUser = {
+      id: account.id,
+      name: account.name,
+      email: account.email,
+      alias: account.alias,
+      role: account.role,
+      permissions: account.permissions,
+    };
+
+    addAuditLog(db, {
+      actorId: account.id,
+      actorName: account.name,
+      actorRole: account.role === 'owner' ? 'owner' : 'staff',
+      action: 'ADMIN_LOGIN',
+      targetType: 'session',
+      targetId: account.id,
+      details: `CMS login (${account.email}).`,
+    });
+    await saveDb();
+
+    res.json({ token: signAuthToken(sessionUser), user: sessionUser });
+  }
+);
+
+app.post(
+  '/api/auth/buyer-session',
+  rateLimit({ windowMs: 60000, max: 25, keyPrefix: 'buyer_auth' }),
+  async (req, res) => {
+    const db = loadDb();
+    const mode = req.body?.mode === 'login' ? 'login' : 'register';
+    const name = sanitizeText(req.body?.name, 80);
+    const email = sanitizeText(req.body?.email, 120).toLowerCase();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!email || !email.includes('@')) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+
+    const existing = db.accounts.find((a) => a.email === email && a.role === 'buyer');
+    if (mode === 'login') {
+      if (!existing || !verifyPassword(password, existing.passwordHash)) {
+        res.status(401).json({ error: 'Incorrect collector email or password.' });
+        return;
+      }
+      const user = {
+        id: existing.id,
+        name: existing.name,
+        email: existing.email,
+        alias: existing.alias,
+        role: 'buyer' as const,
+        permissions: [] as AdminPermission[],
+      };
+      res.json({ token: signAuthToken(user), user });
+      return;
+    }
+
+    // Register or quick collector access
+    if (existing) {
+      if (password && verifyPassword(password, existing.passwordHash)) {
+        const user = {
+          id: existing.id,
+          name: existing.name,
+          email: existing.email,
+          alias: existing.alias,
+          role: 'buyer' as const,
+          permissions: [] as AdminPermission[],
+        };
+        res.json({ token: signAuthToken(user), user });
+        return;
+      }
+      res.status(409).json({ error: 'Email already registered. Please use the Sign In tab.' });
+      return;
+    }
+
+    if (!name || password.length < 4) {
+      res.status(400).json({ error: 'Full name and password (min. 4 characters) are required.' });
+      return;
+    }
+
+    const buyerId = `usr-buy-${crypto.randomBytes(4).toString('hex')}`;
+    const aliasCode = crypto.randomBytes(2).toString('hex').toUpperCase();
+    const alias = `${name.split(' ')[0]} #${aliasCode}`;
+    db.accounts.push({
+      id: buyerId,
+      name,
+      email,
+      alias,
+      role: 'buyer',
+      permissions: [],
+      passwordHash: hashPassword(password),
+      createdAt: new Date().toISOString(),
+    });
+    await saveDb();
+
+    const user = {
+      id: buyerId,
+      name,
+      email,
+      alias,
+      role: 'buyer' as const,
+      permissions: [] as AdminPermission[],
+    };
+    res.json({ token: signAuthToken(user), user });
+  }
+);
+
+// --- Buyer Actions & History ---
+app.get('/api/my/overview', requireAuth, (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const uid = req.user!.id;
+
+  const deposits = db.deposits.filter((d) => d.userId === uid);
+  const orders = db.orders.filter((o) => o.buyerId === uid);
+  const notifications = db.notifications.filter(
+    (n) => n.userId === uid || n.userId === 'all'
+  );
+  const myAutoBids: Record<string, number> = {};
+  for (const [auctionId, map] of Object.entries(db.autoBidLimits)) {
+    if (map[uid]) myAutoBids[auctionId] = map[uid];
+  }
+
+  res.json({ deposits, orders, notifications, myAutoBids });
+});
+
+app.post('/api/my/notifications/read', requireAuth, async (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const uid = req.user!.id;
+  for (const n of db.notifications) {
+    if (n.userId === uid || n.userId === 'all') {
+      n.read = true;
+    }
+  }
+  await saveDb();
+  res.json({ ok: true });
+});
+
+app.post(
+  '/api/auctions/:id/deposit',
+  requireAuth,
+  rateLimit({ windowMs: 60000, max: 15, keyPrefix: 'deposit' }),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const auction = db.auctions.find((a) => a.id === req.params.id);
+    if (!auction) {
+      res.status(404).json({ error: 'Auction session not found.' });
+      return;
+    }
+    const artwork = db.artworks.find((w) => w.id === auction.artworkId);
+    const user = req.user!;
+
+    const existing = db.deposits.find(
+      (d) => d.auctionId === auction.id && d.userId === user.id && d.status === 'held'
+    );
+    if (existing) {
+      res.json({ deposit: existing, alreadyHeld: true });
+      return;
+    }
+
+    const depositAmount = auction.depositAmount > 0 ? auction.depositAmount : 1000000;
+    const deposit = {
+      id: `dep-${crypto.randomBytes(4).toString('hex')}`,
+      auctionId: auction.id,
+      artworkTitle: artwork?.title || auction.title,
+      userId: user.id,
+      userName: user.name,
+      userEmail: user.email,
+      amount: depositAmount,
+      status: 'held' as const,
+      paymentRef: `DEP-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    db.deposits.unshift(deposit);
+    createNotification(
+      db,
+      {
+        userId: user.id,
+        type: 'deposit',
+        title: 'Security Deposit Active',
+        message: `Your deposit of IDR ${depositAmount.toLocaleString('en-US')} for "${deposit.artworkTitle}" is verified. You may now place bids.`,
+        artworkId: auction.artworkId,
+        auctionId: auction.id,
+      },
+      broadcastSse
+    );
+    addAuditLog(db, {
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: 'buyer',
+      action: 'HOLD_DEPOSIT',
+      targetType: 'deposit',
+      targetId: deposit.id,
+      details: `Bid bond deposit IDR ${depositAmount.toLocaleString('en-US')} (${deposit.paymentRef}).`,
+    });
+    await saveDb();
+    res.json({ deposit });
+  }
+);
+
+app.post(
+  '/api/auctions/:id/bid',
+  requireAuth,
+  rateLimit({ windowMs: 10000, max: 20, keyPrefix: 'place_bid' }),
+  async (req: AuthenticatedRequest, res) => {
+    const user = req.user!;
+    const amount = Number(req.body?.amount);
+    const maxAutoBid =
+      req.body?.maxAutoBid !== undefined && req.body?.maxAutoBid !== null && req.body?.maxAutoBid !== ''
+        ? Number(req.body.maxAutoBid)
+        : undefined;
+
+    try {
+      const result = await placeBidAtomic({
+        auctionId: String(req.params.id),
+        bidder: {
+          id: user.id,
+          name: user.name,
+          alias: user.alias || user.name,
+        },
+        amount,
+        maxAutoBid,
+        broadcast: broadcastSse,
+      });
+
+      const db = loadDb();
+      res.json({
+        auction: toPublicAuction(
+          result.auction,
+          user.id,
+          db.autoBidLimits[result.auction.id]?.[user.id]
+        ),
+        extended: result.extended,
+        message: result.message,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to place bid.';
+      res.status(400).json({ error: message });
+    }
+  }
+);
+
+app.post(
+  '/api/auctions/:id/buy-now',
+  requireAuth,
+  rateLimit({ windowMs: 60000, max: 10, keyPrefix: 'buy_now' }),
+  async (req: AuthenticatedRequest, res) => {
+    const user = req.user!;
+    const shippingInput = req.body?.shipping || {};
+    const paymentMethod = sanitizeText(req.body?.paymentMethod, 40) || 'va_bca';
+
+    try {
+      const result = await buyItNowAtomic({
+        auctionId: String(req.params.id),
+        buyer: {
+          id: user.id,
+          name: sanitizeText(req.body?.buyerName, 80) || user.name,
+          email: sanitizeText(req.body?.buyerEmail, 120) || user.email,
+          phone: sanitizeText(req.body?.buyerPhone, 40) || '-',
+        },
+        shippingInput: {
+          method: shippingInput.method === 'self_pickup' ? 'self_pickup' : 'cargo_volumetric',
+          destinationCity: sanitizeText(shippingInput.destinationCity, 80) || 'Jabodetabek (Greater Jakarta)',
+          address: sanitizeText(shippingInput.address, 280) || '-',
+          woodenCrateSelected: Boolean(shippingInput.woodenCrateSelected),
+          insuranceSelected: Boolean(shippingInput.insuranceSelected),
+          pickupDate: sanitizeText(shippingInput.pickupDate, 40),
+          pickupSlot: sanitizeText(shippingInput.pickupSlot, 40),
+        },
+        paymentMethod,
+        broadcast: broadcastSse,
+      });
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to process Buy It Now.';
+      res.status(400).json({ error: message });
+    }
+  }
+);
+
+app.post(
+  '/api/orders/direct',
+  requireAuth,
+  rateLimit({ windowMs: 60000, max: 15, keyPrefix: 'direct_order' }),
+  async (req: AuthenticatedRequest, res) => {
+    const artworkId = sanitizeText(req.body?.artworkId, 60);
+    if (!artworkId) {
+      res.status(400).json({ error: 'Artwork ID is required.' });
+      return;
+    }
+
+    try {
+      const order = await withAuctionLock(`artwork:${artworkId}`, async () => {
+        const db = loadDb();
+        const artwork = db.artworks.find((a) => a.id === artworkId);
+        if (!artwork) throw new Error('Artwork not found.');
+        if (artwork.status !== 'available' && artwork.status !== 'in_auction') {
+          throw new Error('This artwork is no longer available for direct acquisition.');
+        }
+        if (artwork.saleMode === 'auction') {
+          throw new Error('This artwork is available via auction only.');
+        }
+
+        const user = req.user!;
+        const shipping = req.body?.shipping || {};
+        const shippingMethod: ShippingMethod =
+          shipping.method === 'self_pickup' ? 'self_pickup' : 'cargo_volumetric';
+
+        const quote = calculateShippingQuote(artwork, db.settings, {
+          method: shippingMethod,
+          destinationCity: sanitizeText(shipping.destinationCity, 80) || 'Jabodetabek (Greater Jakarta)',
+          woodenCrateSelected: Boolean(shipping.woodenCrateSelected),
+          insuranceSelected: Boolean(shipping.insuranceSelected),
+          declaredValue: artwork.priceIdr,
+        });
+
+        const newOrder: Order = {
+          id: `ord-${crypto.randomBytes(4).toString('hex')}`,
+          orderCode: `SG-DIR-${new Date().getFullYear()}-${String(db.orders.length + 101)}`,
+          type: 'direct_buy',
+          artworkId: artwork.id,
+          artworkTitle: artwork.title,
+          artworkImage: artwork.images[0] || '/gallery/featured.jpeg',
+          buyerId: user.id,
+          buyerName: sanitizeText(req.body?.buyerName, 80) || user.name,
+          buyerEmail: sanitizeText(req.body?.buyerEmail, 120) || user.email,
+          buyerPhone: sanitizeText(req.body?.buyerPhone, 40) || '-',
+          itemPrice: artwork.priceIdr,
+          depositApplied: 0,
+          shippingMethod,
+          shippingDetails: {
+            destinationCity: quote.destinationCity,
+            address:
+              shippingMethod === 'self_pickup'
+                ? db.settings.pickupAddress
+                : sanitizeText(shipping.address, 280) || '-',
+            volumetricWeightKg: quote.volumetricWeightKg,
+            actualWeightKg: quote.actualWeightKg,
+            chargeableWeightKg: quote.chargeableWeightKg,
+            baseShippingCost: quote.baseShippingCost,
+            woodenCrateSelected: quote.woodenCrateSelected,
+            woodenCrateCost: quote.woodenCrateCost,
+            insuranceSelected: quote.insuranceSelected,
+            insuranceCost: quote.insuranceCost,
+            pickupDate: sanitizeText(shipping.pickupDate, 40),
+            pickupSlot: sanitizeText(shipping.pickupSlot, 40),
+          },
+          totalAmount: artwork.priceIdr + quote.totalShippingCost,
+          paymentStatus: 'pending',
+          fulfillmentStatus: 'awaiting_payment',
+          paymentMethod: sanitizeText(req.body?.paymentMethod, 40) || 'va_bca',
+          paymentGatewayRef: `PAY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+
+        db.orders.unshift(newOrder);
+        artwork.status = 'sold';
+        artwork.updatedAt = new Date().toISOString();
+
+        createNotification(
+          db,
+          {
+            userId: user.id,
+            type: 'order',
+            title: 'Direct Acquisition Order Created',
+            message: `Order ${newOrder.orderCode} for "${artwork.title}" is awaiting payment.`,
+            artworkId: artwork.id,
+            orderId: newOrder.id,
+          },
+          broadcastSse
+        );
+
+        addAuditLog(db, {
+          actorId: user.id,
+          actorName: newOrder.buyerName,
+          actorRole: 'buyer',
+          action: 'CREATE_DIRECT_ORDER',
+          targetType: 'order',
+          targetId: newOrder.id,
+          details: `Direct acquisition "${artwork.title}" (${newOrder.orderCode}).`,
+        });
+
+        await saveDb();
+        broadcastSse('artwork:updated', { artwork });
+        return newOrder;
+      });
+
+      res.json({ order });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to create order.';
+      res.status(400).json({ error: message });
+    }
+  }
+);
+
+app.post(
+  '/api/orders/cart',
+  requireAuth,
+  rateLimit({ windowMs: 60000, max: 15, keyPrefix: 'cart_order' }),
+  async (req: AuthenticatedRequest, res) => {
+    const rawIds: unknown[] = Array.isArray(req.body?.artworkIds) ? req.body.artworkIds : [];
+    const artworkIds = Array.from(
+      new Set(rawIds.map((id) => sanitizeText(id, 60)).filter(Boolean))
+    ).slice(0, 20);
+
+    if (artworkIds.length === 0) {
+      res.status(400).json({ error: 'Your cart is empty.' });
+      return;
+    }
+
+    try {
+      const result = await withAuctionLock('cart-checkout', async () => {
+        const db = loadDb();
+        const artworks: Artwork[] = [];
+        for (const id of artworkIds) {
+          const art = db.artworks.find((a) => a.id === id);
+          if (!art) throw new Error('One or more artworks in your cart were not found.');
+          if (art.status !== 'available') {
+            throw new Error(`"${art.title}" is no longer available for purchase.`);
+          }
+          if (art.saleMode === 'auction') {
+            throw new Error(`"${art.title}" is available via live auction only.`);
+          }
+          artworks.push(art);
+        }
+
+        const user = req.user!;
+        const shipping = req.body?.shipping || {};
+        const shippingMethod: ShippingMethod =
+          shipping.method === 'self_pickup' ? 'self_pickup' : 'cargo_volumetric';
+        const destinationCity =
+          sanitizeText(shipping.destinationCity, 80) || 'Jabodetabek (Greater Jakarta)';
+        const paymentMethod = sanitizeText(req.body?.paymentMethod, 40) || 'va_bca';
+        const buyerName = sanitizeText(req.body?.buyerName, 80) || user.name;
+        const buyerEmail = sanitizeText(req.body?.buyerEmail, 120) || user.email;
+        const buyerPhone = sanitizeText(req.body?.buyerPhone, 40) || '-';
+        const paymentGatewayRef = `PAY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+
+        const combinedQuote = computeCombinedCartQuote(artworks, db, {
+          method: shippingMethod,
+          destinationCity,
+          woodenCrateSelected: Boolean(shipping.woodenCrateSelected),
+          insuranceSelected: Boolean(shipping.insuranceSelected),
+        });
+
+        const createdOrders: Order[] = [];
+        const nowIso = new Date().toISOString();
+
+        for (let idx = 0; idx < artworks.length; idx++) {
+          const artwork = artworks[idx];
+          const itemQuote = calculateShippingQuote(artwork, db.settings, {
+            method: shippingMethod,
+            destinationCity,
+            woodenCrateSelected: Boolean(shipping.woodenCrateSelected),
+            insuranceSelected: Boolean(shipping.insuranceSelected),
+            declaredValue: artwork.priceIdr,
+          });
+
+          const newOrder: Order = {
+            id: `ord-${crypto.randomBytes(4).toString('hex')}`,
+            orderCode: `SG-CRT-${new Date().getFullYear()}-${String(db.orders.length + 101)}`,
+            type: 'direct_buy',
+            artworkId: artwork.id,
+            artworkTitle: artwork.title,
+            artworkImage: artwork.images[0] || '/gallery/featured.jpeg',
+            buyerId: user.id,
+            buyerName,
+            buyerEmail,
+            buyerPhone,
+            itemPrice: artwork.priceIdr,
+            depositApplied: 0,
+            shippingMethod,
+            shippingDetails: {
+              destinationCity: itemQuote.destinationCity,
+              address:
+                shippingMethod === 'self_pickup'
+                  ? db.settings.pickupAddress
+                  : sanitizeText(shipping.address, 280) || '-',
+              volumetricWeightKg: itemQuote.volumetricWeightKg,
+              actualWeightKg: itemQuote.actualWeightKg,
+              chargeableWeightKg: itemQuote.chargeableWeightKg,
+              baseShippingCost: itemQuote.baseShippingCost,
+              woodenCrateSelected: itemQuote.woodenCrateSelected,
+              woodenCrateCost: itemQuote.woodenCrateCost,
+              insuranceSelected: itemQuote.insuranceSelected,
+              insuranceCost: itemQuote.insuranceCost,
+              pickupDate: sanitizeText(shipping.pickupDate, 40),
+              pickupSlot: sanitizeText(shipping.pickupSlot, 40),
+            },
+            totalAmount: artwork.priceIdr + itemQuote.totalShippingCost,
+            paymentStatus: 'paid',
+            fulfillmentStatus:
+              shippingMethod === 'self_pickup' ? 'ready_for_pickup' : 'crating',
+            paymentMethod,
+            paymentGatewayRef,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+
+          db.orders.unshift(newOrder);
+          createdOrders.push(newOrder);
+          artwork.status = 'sold';
+          artwork.updatedAt = nowIso;
+        }
+
+        const grandTotal = createdOrders.reduce((sum, o) => sum + o.totalAmount, 0);
+
+        createNotification(
+          db,
+          {
+            userId: user.id,
+            type: 'order',
+            title: `Cart Acquisition Confirmed (${createdOrders.length} ${
+              createdOrders.length === 1 ? 'work' : 'works'
+            })`,
+            message: `Payment confirmed for ${createdOrders.map((o) => o.artworkTitle).join(', ')}. Reference: ${paymentGatewayRef}.`,
+            artworkId: artworks[0].id,
+            orderId: createdOrders[0].id,
+          },
+          broadcastSse
+        );
+
+        addAuditLog(db, {
+          actorId: user.id,
+          actorName: buyerName,
+          actorRole: 'buyer',
+          action: 'CART_CHECKOUT_PAID',
+          targetType: 'order',
+          targetId: createdOrders.map((o) => o.id).join(','),
+          details: `Cart checkout completed for ${createdOrders.length} artwork(s) totaling IDR ${grandTotal.toLocaleString('en-US')} (${paymentGatewayRef}).`,
+        });
+
+        await saveDb();
+        broadcastSse('artwork:updated', { cartOrderRefs: createdOrders.map((o) => o.id) });
+        return { orders: createdOrders, shippingQuote: combinedQuote, grandTotal };
+      });
+
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to process cart checkout.';
+      res.status(400).json({ error: message });
+    }
+  }
+);
+
+app.post(
+  '/api/orders/:id/pay',
+  requireAuth,
+  rateLimit({ windowMs: 60000, max: 20, keyPrefix: 'pay_order' }),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const order = db.orders.find((o) => o.id === req.params.id);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    if (order.buyerId !== req.user!.id && req.user!.role === 'buyer') {
+      res.status(403).json({ error: 'You do not have access to this order.' });
+      return;
+    }
+
+    // Allow updating shipping options before settling payment (e.g. auction winners)
+    if (req.body?.shipping) {
+      const artwork = db.artworks.find((a) => a.id === order.artworkId);
+      if (artwork) {
+        const s = req.body.shipping;
+        const method: ShippingMethod =
+          s.method === 'self_pickup' ? 'self_pickup' : 'cargo_volumetric';
+        const quote = calculateShippingQuote(artwork, db.settings, {
+          method,
+          destinationCity: sanitizeText(s.destinationCity, 80) || 'Jabodetabek (Greater Jakarta)',
+          woodenCrateSelected: Boolean(s.woodenCrateSelected),
+          insuranceSelected: Boolean(s.insuranceSelected),
+          declaredValue: order.itemPrice,
+        });
+        order.shippingMethod = method;
+        order.shippingDetails = {
+          destinationCity: quote.destinationCity,
+          address:
+            method === 'self_pickup'
+              ? db.settings.pickupAddress
+              : sanitizeText(s.address, 280) || order.shippingDetails.address,
+          volumetricWeightKg: quote.volumetricWeightKg,
+          actualWeightKg: quote.actualWeightKg,
+          chargeableWeightKg: quote.chargeableWeightKg,
+          baseShippingCost: quote.baseShippingCost,
+          woodenCrateSelected: quote.woodenCrateSelected,
+          woodenCrateCost: quote.woodenCrateCost,
+          insuranceSelected: quote.insuranceSelected,
+          insuranceCost: quote.insuranceCost,
+          pickupDate: sanitizeText(s.pickupDate, 40),
+          pickupSlot: sanitizeText(s.pickupSlot, 40),
+        };
+        order.totalAmount = Math.max(
+          0,
+          order.itemPrice - order.depositApplied + quote.totalShippingCost
+        );
+      }
+    }
+
+    if (req.body?.paymentMethod) {
+      order.paymentMethod = sanitizeText(req.body.paymentMethod, 40);
+    }
+    if (req.body?.buyerPhone) {
+      order.buyerPhone = sanitizeText(req.body.buyerPhone, 40);
+    }
+
+    order.paymentStatus = 'paid';
+    order.fulfillmentStatus =
+      order.shippingMethod === 'self_pickup' ? 'ready_for_pickup' : 'crating';
+    order.updatedAt = new Date().toISOString();
+
+    createNotification(
+      db,
+      {
+        userId: order.buyerId,
+        type: 'order',
+        title: 'Payment Confirmed',
+        message: `Order ${order.orderCode} is paid in full. Your piece is now queued for ${
+          order.shippingMethod === 'self_pickup' ? 'studio self-pickup' : 'crating & cargo dispatch'
+        }.`,
+        artworkId: order.artworkId,
+        orderId: order.id,
+      },
+      broadcastSse
+    );
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: 'buyer',
+      action: 'ORDER_PAID',
+      targetType: 'order',
+      targetId: order.id,
+      details: `Order paid IDR ${order.totalAmount.toLocaleString('en-US')} (${order.paymentGatewayRef}).`,
+    });
+
+    await saveDb();
+    broadcastSse('artwork:updated', { orderId: order.id });
+    res.json({ order });
+  }
+);
+
+// Payment Gateway Webhook
+app.post('/api/webhooks/payment', async (req, res) => {
+  const configuredSecret = process.env.PAYMENT_WEBHOOK_SECRET?.trim();
+  if (configuredSecret) {
+    const provided = req.headers['x-webhook-secret'];
+    if (provided !== configuredSecret) {
+      res.status(401).json({ error: 'Invalid webhook signature.' });
+      return;
+    }
+  }
+
+  const paymentRef = sanitizeText(req.body?.paymentRef, 80);
+  const status = req.body?.status === 'failed' ? 'failed' : 'paid';
+  if (!paymentRef) {
+    res.status(400).json({ error: 'paymentRef is required.' });
+    return;
+  }
+
+  const db = loadDb();
+  const order = db.orders.find((o) => o.paymentGatewayRef === paymentRef);
+  if (order) {
+    order.paymentStatus = status;
+    if (status === 'paid') {
+      order.fulfillmentStatus =
+        order.shippingMethod === 'self_pickup' ? 'ready_for_pickup' : 'crating';
+    }
+    order.updatedAt = new Date().toISOString();
+    addAuditLog(db, {
+      actorId: 'webhook',
+      actorName: 'Payment Gateway',
+      actorRole: 'system',
+      action: 'WEBHOOK_PAYMENT',
+      targetType: 'order',
+      targetId: order.id,
+      details: `Webhook status '${status}' for reference ${paymentRef}.`,
+    });
+    await saveDb();
+    res.json({ ok: true, target: 'order', status });
+    return;
+  }
+
+  res.status(404).json({ error: 'Payment reference not found.' });
+});
+
+// --- CMS Admin Endpoints ---
+app.get('/api/admin/overview', requireAdmin(), (_req, res) => {
+  const db = loadDb();
+  res.json({
+    artworks: db.artworks,
+    auctions: db.auctions,
+    deposits: db.deposits,
+    orders: db.orders,
+    editorial: db.editorial,
+    settings: db.settings,
+    auditLogs: db.auditLogs,
+    staffAccounts: db.accounts
+      .filter((a) => a.role === 'owner' || a.role === 'staff')
+      .map(({ passwordHash: _pw, ...safe }) => safe),
+    serverTime: Date.now(),
+  });
+});
+
+function sanitizeProvenanceList(raw: unknown): ProvenanceEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const entries: ProvenanceEntry[] = [];
+  for (const item of raw.slice(0, 20)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const year = sanitizeText(rec.year, 20);
+    const event = sanitizeText(rec.event, 240);
+    const holder = sanitizeText(rec.holder, 140);
+    if (year || event || holder) {
+      entries.push({ year, event, holder });
+    }
+  }
+  return entries;
+}
+
+function sanitizePreviewSettings(raw: unknown): ArtworkPreviewSettings | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const settings: ArtworkPreviewSettings = {};
+  if (
+    r.defaultWallPreset === 'living_room' ||
+    r.defaultWallPreset === 'bedroom' ||
+    r.defaultWallPreset === 'museum'
+  ) {
+    settings.defaultWallPreset = r.defaultWallPreset;
+  }
+  if (
+    r.defaultPedestalPreset === 'pedestal' ||
+    r.defaultPedestalPreset === 'table' ||
+    r.defaultPedestalPreset === 'vitrine'
+  ) {
+    settings.defaultPedestalPreset = r.defaultPedestalPreset;
+  }
+  if (r.defaultWallWidthCm !== undefined && Number(r.defaultWallWidthCm) > 0) {
+    settings.defaultWallWidthCm = Math.min(800, Math.max(120, Number(r.defaultWallWidthCm)));
+  }
+  if (r.defaultSurfaceWidthCm !== undefined && Number(r.defaultSurfaceWidthCm) > 0) {
+    settings.defaultSurfaceWidthCm = Math.min(400, Math.max(60, Number(r.defaultSurfaceWidthCm)));
+  }
+  if (
+    r.defaultFrameTone === 'walnut' ||
+    r.defaultFrameTone === 'oak' ||
+    r.defaultFrameTone === 'none'
+  ) {
+    settings.defaultFrameTone = r.defaultFrameTone;
+  }
+  if (typeof r.allowCustomUpload === 'boolean') {
+    settings.allowCustomUpload = r.allowCustomUpload;
+  }
+  if (typeof r.allowDimensionControls === 'boolean') {
+    settings.allowDimensionControls = r.allowDimensionControls;
+  }
+  if (typeof r.allowFrameSelection === 'boolean') {
+    settings.allowFrameSelection = r.allowFrameSelection;
+  }
+  return Object.keys(settings).length > 0 ? settings : undefined;
+}
+
+app.post('/api/admin/artworks', requireAdmin('catalog'), async (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const body = req.body || {};
+  const title = sanitizeText(body.title, 140);
+  if (!title) {
+    res.status(400).json({ error: 'Artwork title is required.' });
+    return;
+  }
+
+  const imagesRaw = Array.isArray(body.images) ? body.images : [];
+  const images = imagesRaw
+    .map((u: unknown) => sanitizeImageOrDocUrl(u))
+    .filter(Boolean);
+  if (images.length === 0) images.push('/gallery/featured.jpeg');
+
+  const id = `art-${crypto.randomBytes(4).toString('hex')}`;
+  const nowIso = new Date().toISOString();
+  const widthCm = Math.max(1, Number(body.widthCm) || 80);
+  const heightCm = Math.max(1, Number(body.heightCm) || 100);
+  const depthCm = Math.max(1, Number(body.depthCm) || 4);
+  const rawCategory = sanitizeText(body.category, 80);
+  const resolvedCategory =
+    LEGACY_CATEGORY_TO_ENGLISH[rawCategory] ||
+    rawCategory ||
+    db.settings.categories?.[0]?.name ||
+    'Paintings';
+
+  const newArtwork: Artwork = {
+    id,
+    accessionNumber:
+      sanitizeText(body.accessionNumber, 40) ||
+      `SG-${new Date().getFullYear()}-${String(db.artworks.length + 1).padStart(3, '0')}`,
+    title,
+    artist: sanitizeText(body.artist, 80) || 'Soullmon',
+    category: resolvedCategory,
+    medium: sanitizeText(body.medium, 120) || 'Oil Paint on Canvas',
+    year: sanitizeText(body.year, 12) || String(new Date().getFullYear()),
+    dimensions: {
+      widthCm,
+      heightCm,
+      depthCm,
+      label: `${widthCm} × ${heightCm} × ${depthCm} cm`,
+    },
+    weightKg: Math.max(0.1, Number(body.weightKg) || 5),
+    condition: sanitizeText(body.condition, 120) || 'Mint — Studio Original',
+    edition: sanitizeText(body.edition, 80) || 'Unique Work (1/1)',
+    priceIdr: Math.max(0, Number(body.priceIdr) || 10000000),
+    saleMode: body.saleMode === 'auction' || body.saleMode === 'both' ? body.saleMode : 'direct',
+    status: (body.status as ArtworkStatus) || 'available',
+    images,
+    story: sanitizeText(body.story, 2000) || '',
+    provenance: Array.isArray(body.provenance)
+      ? sanitizeProvenanceList(body.provenance)
+      : [{ year: String(new Date().getFullYear()), event: 'Soullmon Studio', holder: 'Soullmon Studio' }],
+    coa: {
+      certificateNo:
+        sanitizeText(body.certificateNo, 60) ||
+        `COA-SG-${new Date().getFullYear()}-${String(db.artworks.length + 1).padStart(3, '0')}`,
+      issuedDate: nowIso.slice(0, 10),
+      signedBy: sanitizeText(body.signedBy, 80) || 'Soullmon',
+      verificationHash: `SG-SHA256-${crypto.randomBytes(5).toString('hex').toUpperCase()}`,
+      notes: sanitizeText(body.coaNotes, 400) || 'Officially signed by the artist & gallery curator.',
+      documentUrl: sanitizeImageOrDocUrl(body.coaDocumentUrl),
+      documentMimeType: sanitizeText(body.coaDocumentMimeType, 60) || undefined,
+    },
+    previewMode:
+      body.previewMode === 'room' ||
+      body.previewMode === 'pedestal' ||
+      body.previewMode === 'none' ||
+      body.previewMode === 'auto'
+        ? (body.previewMode as ArtworkPreviewMode)
+        : 'auto',
+    previewImageUrl: sanitizeImageOrDocUrl(body.previewImageUrl) || undefined,
+    previewSettings: sanitizePreviewSettings(body.previewSettings),
+    featured: Boolean(body.featured),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  db.artworks.unshift(newArtwork);
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+    action: 'CREATE_ARTWORK',
+    targetType: 'artwork',
+    targetId: newArtwork.id,
+    details: `Added artwork "${newArtwork.title}" (${newArtwork.accessionNumber}).`,
+  });
+  await saveDb();
+  broadcastSse('artwork:updated', { artwork: newArtwork });
+  res.json({ artwork: newArtwork });
+});
+
+app.put('/api/admin/artworks/:id', requireAdmin('catalog'), async (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const artwork = db.artworks.find((a) => a.id === req.params.id);
+  if (!artwork) {
+    res.status(404).json({ error: 'Artwork not found.' });
+    return;
+  }
+
+  const body = req.body || {};
+  if (body.accessionNumber !== undefined) {
+    const cleanAcc = sanitizeText(body.accessionNumber, 40);
+    if (cleanAcc) artwork.accessionNumber = cleanAcc;
+  }
+  if (body.title) artwork.title = sanitizeText(body.title, 140);
+  if (body.artist !== undefined) artwork.artist = sanitizeText(body.artist, 80) || 'Soullmon';
+  if (body.category !== undefined) {
+    const cleanCat = sanitizeText(body.category, 80);
+    if (cleanCat) artwork.category = LEGACY_CATEGORY_TO_ENGLISH[cleanCat] || cleanCat;
+  }
+  if (body.medium !== undefined) artwork.medium = sanitizeText(body.medium, 120);
+  if (body.year !== undefined) artwork.year = sanitizeText(body.year, 12);
+  if (body.condition !== undefined) artwork.condition = sanitizeText(body.condition, 120);
+  if (body.edition !== undefined) artwork.edition = sanitizeText(body.edition, 80);
+  if (body.priceIdr !== undefined) artwork.priceIdr = Math.max(0, Number(body.priceIdr) || 0);
+  if (body.saleMode) artwork.saleMode = body.saleMode;
+  if (body.status) artwork.status = body.status;
+  if (body.story !== undefined) artwork.story = sanitizeText(body.story, 2000);
+  if (Array.isArray(body.provenance)) {
+    artwork.provenance = sanitizeProvenanceList(body.provenance);
+  }
+  if (
+    body.previewMode === 'auto' ||
+    body.previewMode === 'room' ||
+    body.previewMode === 'pedestal' ||
+    body.previewMode === 'none'
+  ) {
+    artwork.previewMode = body.previewMode;
+  }
+  if (body.previewImageUrl !== undefined) {
+    artwork.previewImageUrl = sanitizeImageOrDocUrl(body.previewImageUrl) || undefined;
+  }
+  if (body.previewSettings !== undefined) {
+    artwork.previewSettings =
+      body.previewSettings === null ? undefined : sanitizePreviewSettings(body.previewSettings);
+  }
+  if (body.featured !== undefined) artwork.featured = Boolean(body.featured);
+  if (body.weightKg !== undefined) artwork.weightKg = Math.max(0.1, Number(body.weightKg) || 1);
+  if (body.widthCm || body.heightCm || body.depthCm) {
+    const w = Math.max(1, Number(body.widthCm) || artwork.dimensions.widthCm);
+    const h = Math.max(1, Number(body.heightCm) || artwork.dimensions.heightCm);
+    const d = Math.max(1, Number(body.depthCm) || artwork.dimensions.depthCm);
+    artwork.dimensions = { widthCm: w, heightCm: h, depthCm: d, label: `${w} × ${h} × ${d} cm` };
+  }
+  if (Array.isArray(body.images)) {
+    const valid = body.images.map((u: unknown) => sanitizeImageOrDocUrl(u)).filter(Boolean);
+    if (valid.length > 0) artwork.images = valid;
+  }
+  if (
+    body.coaNotes !== undefined ||
+    body.certificateNo !== undefined ||
+    body.signedBy !== undefined ||
+    body.coaDocumentUrl !== undefined ||
+    body.coaDocumentMimeType !== undefined
+  ) {
+    artwork.coa = {
+      ...artwork.coa,
+      certificateNo: body.certificateNo
+        ? sanitizeText(body.certificateNo, 60)
+        : artwork.coa.certificateNo,
+      signedBy: body.signedBy ? sanitizeText(body.signedBy, 80) : artwork.coa.signedBy,
+      notes: body.coaNotes !== undefined ? sanitizeText(body.coaNotes, 400) : artwork.coa.notes,
+      documentUrl:
+        body.coaDocumentUrl !== undefined
+          ? sanitizeImageOrDocUrl(body.coaDocumentUrl)
+          : artwork.coa.documentUrl,
+      documentMimeType:
+        body.coaDocumentMimeType !== undefined
+          ? sanitizeText(body.coaDocumentMimeType, 60) || undefined
+          : artwork.coa.documentMimeType,
+    };
+  }
+  artwork.updatedAt = new Date().toISOString();
+
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+    action: 'UPDATE_ARTWORK',
+    targetType: 'artwork',
+    targetId: artwork.id,
+    details: `Updated artwork "${artwork.title}" (status: ${artwork.status}).`,
+  });
+  await saveDb();
+  broadcastSse('artwork:updated', { artwork });
+  res.json({ artwork });
+});
+
+app.patch(
+  '/api/admin/artworks/:id/status',
+  requireAdmin('catalog'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const artwork = db.artworks.find((a) => a.id === req.params.id);
+    if (!artwork) {
+      res.status(404).json({ error: 'Artwork not found.' });
+      return;
+    }
+    const status = req.body?.status as ArtworkStatus;
+    const allowed: ArtworkStatus[] = ['draft', 'available', 'in_auction', 'upcoming', 'sold', 'archived'];
+    if (!allowed.includes(status)) {
+      res.status(400).json({ error: 'Invalid artwork status.' });
+      return;
+    }
+    const prev = artwork.status;
+    artwork.status = status;
+    artwork.updatedAt = new Date().toISOString();
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: 'CHANGE_ARTWORK_STATUS',
+      targetType: 'artwork',
+      targetId: artwork.id,
+      details: `Changed status of "${artwork.title}" from ${prev} to ${status}.`,
+    });
+    await saveDb();
+    broadcastSse('artwork:updated', { artwork });
+    res.json({ artwork });
+  }
+);
+
+app.patch(
+  '/api/admin/artworks/:id/featured',
+  requireAdmin('catalog'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const artwork = db.artworks.find((a) => a.id === req.params.id);
+    if (!artwork) {
+      res.status(404).json({ error: 'Artwork not found.' });
+      return;
+    }
+    artwork.featured =
+      typeof req.body?.featured === 'boolean' ? req.body.featured : !artwork.featured;
+    artwork.updatedAt = new Date().toISOString();
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: 'TOGGLE_FEATURED_ARTWORK',
+      targetType: 'artwork',
+      targetId: artwork.id,
+      details: `${artwork.featured ? 'Marked' : 'Unmarked'} "${artwork.title}" as Featured Work.`,
+    });
+    await saveDb();
+    broadcastSse('artwork:updated', { artwork });
+    res.json({ artwork });
+  }
+);
+
+app.delete(
+  '/api/admin/artworks/:id',
+  requireAdmin('catalog'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const idx = db.artworks.findIndex((a) => a.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Artwork not found.' });
+      return;
+    }
+    const removed = db.artworks[idx];
+
+    // Cancel any active/scheduled/paused auction linked to this artwork and refund held deposits
+    let auctionMutated = false;
+    for (const auc of db.auctions) {
+      if (
+        auc.artworkId === removed.id &&
+        (auc.status === 'active' || auc.status === 'scheduled' || auc.status === 'paused')
+      ) {
+        auc.status = 'cancelled';
+        auctionMutated = true;
+        for (const dep of db.deposits) {
+          if (dep.auctionId === auc.id && dep.status === 'held') {
+            dep.status = 'refunded';
+            dep.updatedAt = new Date().toISOString();
+            createNotification(
+              db,
+              {
+                userId: dep.userId,
+                type: 'deposit',
+                title: 'Deposit Refunded',
+                message: `Listing for "${removed.title}" was removed from the catalog. Your bid bond deposit has been refunded.`,
+                auctionId: auc.id,
+              },
+              broadcastSse
+            );
+          }
+        }
+      }
+    }
+
+    db.artworks.splice(idx, 1);
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: 'DELETE_ARTWORK',
+      targetType: 'artwork',
+      targetId: removed.id,
+      details: `Deleted artwork "${removed.title}" (${removed.accessionNumber}).`,
+    });
+    await saveDb();
+    broadcastSse('artwork:updated', { deletedArtworkId: removed.id });
+    if (auctionMutated) {
+      broadcastSse('auction:updated', { serverTime: Date.now() });
+    }
+    res.json({ ok: true });
+  }
+);
+
+app.post(
+  '/api/admin/categories',
+  requireAdmin('catalog'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const name = sanitizeText(req.body?.name, 60);
+    const defaultPreviewMode: ResolvedPreviewMode =
+      req.body?.defaultPreviewMode === 'pedestal' || req.body?.defaultPreviewMode === 'none'
+        ? req.body.defaultPreviewMode
+        : 'room';
+
+    if (!name) {
+      res.status(400).json({ error: 'Category name is required.' });
+      return;
+    }
+
+    const categories = db.settings.categories || [];
+    if (categories.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+      res.status(409).json({ error: `Category "${name}" already exists.` });
+      return;
+    }
+
+    const newCategory: GalleryCategory = {
+      id: `cat-${crypto.randomBytes(4).toString('hex')}`,
+      name,
+      defaultPreviewMode,
+    };
+    categories.push(newCategory);
+    db.settings.categories = categories;
+    db.settings.categoryPreviewModes = Object.fromEntries(
+      categories.map((c) => [c.name, c.defaultPreviewMode])
+    );
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: 'CREATE_CATEGORY',
+      targetType: 'category',
+      targetId: newCategory.id,
+      details: `Added category "${newCategory.name}" (preview: ${newCategory.defaultPreviewMode}).`,
+    });
+    await saveDb();
+    broadcastSse('artwork:updated', { settings: db.settings });
+    res.json({ category: newCategory, categories: db.settings.categories });
+  }
+);
+
+app.delete(
+  '/api/admin/categories/:id',
+  requireAdmin('catalog'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const categories = db.settings.categories || [];
+    if (categories.length <= 1) {
+      res.status(400).json({ error: 'At least one category must remain in the catalog.' });
+      return;
+    }
+    const idx = categories.findIndex((c) => c.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Category not found.' });
+      return;
+    }
+    const [removed] = categories.splice(idx, 1);
+    const fallbackName = categories[0].name;
+    let reassignedCount = 0;
+    for (const art of db.artworks) {
+      if (art.category.toLowerCase() === removed.name.toLowerCase()) {
+        art.category = fallbackName;
+        art.updatedAt = new Date().toISOString();
+        reassignedCount += 1;
+      }
+    }
+
+    db.settings.categories = categories;
+    db.settings.categoryPreviewModes = Object.fromEntries(
+      categories.map((c) => [c.name, c.defaultPreviewMode])
+    );
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: 'DELETE_CATEGORY',
+      targetType: 'category',
+      targetId: removed.id,
+      details: `Deleted category "${removed.name}"${reassignedCount > 0 ? ` (${reassignedCount} artworks reassigned to ${fallbackName})` : ''}.`,
+    });
+    await saveDb();
+    broadcastSse('artwork:updated', { settings: db.settings });
+    res.json({ categories: db.settings.categories });
+  }
+);
+
+app.post('/api/admin/upload-coa', requireAdmin('catalog'), async (req: AuthenticatedRequest, res) => {
+  const mimeTypeRaw = sanitizeText(req.body?.mimeType, 80).toLowerCase();
+  const base64Input = typeof req.body?.base64Data === 'string' ? req.body.base64Data.trim() : '';
+  const rawBase64 = base64Input.includes(',') ? base64Input.split(',')[1] || '' : base64Input;
+
+  const allowedTypes: Record<string, { ext: string; magic: (buf: Buffer) => boolean }> = {
+    'application/pdf': {
+      ext: 'pdf',
+      magic: (buf) => buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === '%PDF',
+    },
+    'image/jpeg': {
+      ext: 'jpg',
+      magic: (buf) => buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff,
+    },
+    'image/jpg': {
+      ext: 'jpg',
+      magic: (buf) => buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff,
+    },
+    'image/png': {
+      ext: 'png',
+      magic: (buf) =>
+        buf.length >= 8 &&
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47,
+    },
+    'image/webp': {
+      ext: 'webp',
+      magic: (buf) =>
+        buf.length >= 12 &&
+        buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buf.subarray(8, 12).toString('ascii') === 'WEBP',
+    },
+  };
+
+  const rule = allowedTypes[mimeTypeRaw];
+  if (!rule) {
+    res.status(400).json({ error: 'Certificate file must be PDF, JPG, PNG, or WEBP.' });
+    return;
+  }
+  if (!rawBase64) {
+    res.status(400).json({ error: 'Certificate file is empty.' });
+    return;
+  }
+
+  const buffer = Buffer.from(rawBase64, 'base64');
+  if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+    res.status(400).json({ error: 'Certificate file size limit is 10 MB.' });
+    return;
+  }
+  if (!rule.magic(buffer)) {
+    res.status(400).json({ error: 'File contents do not match the selected PDF or image type.' });
+    return;
+  }
+
+  const fileName = `coa-${crypto.randomBytes(12).toString('hex')}.${rule.ext}`;
+  const targetPath = path.resolve(COA_DIR, fileName);
+  if (!targetPath.startsWith(COA_DIR + path.sep)) {
+    res.status(400).json({ error: 'Invalid file name.' });
+    return;
+  }
+
+  fs.writeFileSync(targetPath, buffer);
+  const normalizedMime = mimeTypeRaw === 'image/jpg' ? 'image/jpeg' : mimeTypeRaw;
+
+  const db = loadDb();
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+    action: 'UPLOAD_COA_DOC',
+    targetType: 'artwork',
+    targetId: fileName,
+    details: `Uploaded COA document (${normalizedMime}, ${(buffer.length / 1024).toFixed(1)} KB).`,
+  });
+  await saveDb();
+
+  res.json({
+    documentUrl: `/api/coa-doc/${fileName}`,
+    documentMimeType: normalizedMime,
+  });
+});
+
+app.get('/api/coa-doc/:filename', (req, res) => {
+  const filename = String(req.params.filename || '');
+  const match = /^coa-[a-f0-9]+\.(pdf|jpe?g|png|webp)$/i.exec(filename);
+  if (!match) {
+    res.status(404).send('Certificate document not found.');
+    return;
+  }
+  const resolved = path.resolve(COA_DIR, filename);
+  if (!resolved.startsWith(COA_DIR + path.sep) || !fs.existsSync(resolved)) {
+    res.status(404).send('Certificate document not found.');
+    return;
+  }
+
+  const ext = match[1].toLowerCase();
+  const mimeMap: Record<string, string> = {
+    pdf: 'application/pdf',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+  };
+
+  res.setHeader('Content-Type', mimeMap[ext] || 'application/octet-stream');
+  res.setHeader('Content-Disposition', 'inline');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.sendFile(resolved);
+});
+
+app.post(
+  '/api/admin/upload-preview-image',
+  requireAdmin('catalog'),
+  async (req: AuthenticatedRequest, res) => {
+    const mimeTypeRaw = sanitizeText(req.body?.mimeType, 80).toLowerCase();
+    const base64Input = typeof req.body?.base64Data === 'string' ? req.body.base64Data.trim() : '';
+    const rawBase64 = base64Input.includes(',') ? base64Input.split(',')[1] || '' : base64Input;
+
+    const allowedTypes: Record<string, { ext: string; magic: (buf: Buffer) => boolean }> = {
+      'image/png': {
+        ext: 'png',
+        magic: (buf) =>
+          buf.length >= 8 &&
+          buf[0] === 0x89 &&
+          buf[1] === 0x50 &&
+          buf[2] === 0x4e &&
+          buf[3] === 0x47,
+      },
+      'image/webp': {
+        ext: 'webp',
+        magic: (buf) =>
+          buf.length >= 12 &&
+          buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+          buf.subarray(8, 12).toString('ascii') === 'WEBP',
+      },
+      'image/jpeg': {
+        ext: 'jpg',
+        magic: (buf) => buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff,
+      },
+      'image/jpg': {
+        ext: 'jpg',
+        magic: (buf) => buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff,
+      },
+    };
+
+    const rule = allowedTypes[mimeTypeRaw];
+    if (!rule) {
+      res.status(400).json({ error: 'Preview photo must be transparent PNG, WEBP, or JPG.' });
+      return;
+    }
+    if (!rawBase64) {
+      res.status(400).json({ error: 'Preview photo file is empty.' });
+      return;
+    }
+
+    const buffer = Buffer.from(rawBase64, 'base64');
+    if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+      res.status(400).json({ error: 'Preview photo file size limit is 10 MB.' });
+      return;
+    }
+    if (!rule.magic(buffer)) {
+      res.status(400).json({ error: 'File contents do not match the selected image format.' });
+      return;
+    }
+
+    const fileName = `preview-${crypto.randomBytes(12).toString('hex')}.${rule.ext}`;
+    const targetPath = path.resolve(MEDIA_DIR, fileName);
+    if (!targetPath.startsWith(MEDIA_DIR + path.sep)) {
+      res.status(400).json({ error: 'Invalid file name.' });
+      return;
+    }
+
+    fs.writeFileSync(targetPath, buffer);
+
+    const db = loadDb();
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: 'UPLOAD_PREVIEW_IMAGE',
+      targetType: 'artwork',
+      targetId: fileName,
+      details: `Uploaded custom preview photo (${rule.ext.toUpperCase()}, ${(buffer.length / 1024).toFixed(1)} KB).`,
+    });
+    await saveDb();
+
+    res.json({ imageUrl: `/api/media/${fileName}` });
+  }
+);
+
+app.get('/api/media/:filename', (req, res) => {
+  const filename = String(req.params.filename || '');
+  const match = /^preview-[a-f0-9]+\.(png|jpe?g|webp)$/i.exec(filename);
+  if (!match) {
+    res.status(404).send('Image not found.');
+    return;
+  }
+  const resolved = path.resolve(MEDIA_DIR, filename);
+  if (!resolved.startsWith(MEDIA_DIR + path.sep) || !fs.existsSync(resolved)) {
+    res.status(404).send('Image not found.');
+    return;
+  }
+  const ext = match[1].toLowerCase();
+  const mimeMap: Record<string, string> = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+  };
+  res.setHeader('Content-Type', mimeMap[ext] || 'application/octet-stream');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(resolved);
+});
+
+app.post('/api/admin/auctions', requireAdmin('auctions'), async (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const body = req.body || {};
+  const artwork = db.artworks.find((a) => a.id === body.artworkId);
+  if (!artwork) {
+    res.status(404).json({ error: 'Artwork not found.' });
+    return;
+  }
+
+  const startMs = Date.parse(body.startTime) || Date.now();
+  const durationMinutes = Math.max(2, Number(body.durationMinutes) || 60);
+  const endMs = body.endTime ? Date.parse(body.endTime) : startMs + durationMinutes * 60 * 1000;
+  const startNow = startMs <= Date.now() + 5000;
+
+  const auction: AuctionSession = {
+    id: `auc-${crypto.randomBytes(4).toString('hex')}`,
+    artworkId: artwork.id,
+    title: sanitizeText(body.title, 140) || `Auction — ${artwork.title}`,
+    status: startNow ? 'active' : 'scheduled',
+    startTime: new Date(startMs).toISOString(),
+    endTime: new Date(endMs).toISOString(),
+    originalEndTime: new Date(endMs).toISOString(),
+    openingBid: Math.max(100000, Number(body.openingBid) || Math.round(artwork.priceIdr * 0.6)),
+    bidIncrement: Math.max(50000, Number(body.bidIncrement) || 500000),
+    reservePrice: Math.max(0, Number(body.reservePrice) || 0),
+    buyItNowPrice: body.buyItNowEnabled ? Number(body.buyItNowPrice) || artwork.priceIdr : null,
+    buyItNowEnabled: Boolean(body.buyItNowEnabled),
+    requireDeposit: Boolean(body.requireDeposit),
+    depositAmount: body.requireDeposit ? Math.max(100000, Number(body.depositAmount) || 1000000) : 0,
+    antiSnipeWindowSec: Math.max(30, Number(body.antiSnipeWindowSec) || 120),
+    antiSnipeExtendSec: Math.max(30, Number(body.antiSnipeExtendSec) || 120),
+    extensionsCount: 0,
+    currentBid: 0,
+    highestBidderId: null,
+    highestBidderAlias: null,
+    bidCount: 0,
+    bids: [],
+  };
+
+  db.auctions.unshift(auction);
+  artwork.status = startNow ? 'in_auction' : 'upcoming';
+  if (artwork.saleMode === 'direct') artwork.saleMode = 'both';
+  artwork.updatedAt = new Date().toISOString();
+
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+    action: 'CREATE_AUCTION',
+    targetType: 'auction',
+    targetId: auction.id,
+    details: `Created auction session "${auction.title}" (${auction.status}).`,
+  });
+  await saveDb();
+  broadcastSse('auction:updated', { auction, artwork, serverTime: Date.now() });
+  res.json({ auction });
+});
+
+app.post(
+  '/api/admin/auctions/:id/action',
+  requireAdmin('auctions'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const auction = db.auctions.find((a) => a.id === req.params.id);
+    if (!auction) {
+      res.status(404).json({ error: 'Auction session not found.' });
+      return;
+    }
+
+    const action = req.body?.action;
+    if (action === 'close') {
+      const settled = await settleAuctionAtomic(auction.id, broadcastSse, 'manual_close');
+      res.json({ auction: settled });
+      return;
+    }
+
+    const artwork = db.artworks.find((w) => w.id === auction.artworkId);
+    if (action === 'start') {
+      auction.status = 'active';
+      auction.startTime = new Date().toISOString();
+      if (Date.parse(auction.endTime) <= Date.now()) {
+        auction.endTime = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+      }
+      if (artwork) artwork.status = 'in_auction';
+    } else if (action === 'pause') {
+      auction.status = 'paused';
+    } else if (action === 'resume') {
+      auction.status = 'active';
+    } else if (action === 'extend_time') {
+      const extraSec = Math.max(60, Number(req.body?.extraSeconds) || 300);
+      auction.endTime = new Date(Math.max(Date.now(), Date.parse(auction.endTime)) + extraSec * 1000).toISOString();
+      auction.extensionsCount += 1;
+    } else if (action === 'cancel') {
+      auction.status = 'cancelled';
+      if (artwork) artwork.status = 'available';
+      for (const dep of db.deposits) {
+        if (dep.auctionId === auction.id && dep.status === 'held') {
+          dep.status = 'refunded';
+          dep.updatedAt = new Date().toISOString();
+        }
+      }
+    } else {
+      res.status(400).json({ error: 'Unrecognized auction action.' });
+      return;
+    }
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: `AUCTION_${String(action).toUpperCase()}`,
+      targetType: 'auction',
+      targetId: auction.id,
+      details: `Moderated auction "${auction.title}": ${action}.`,
+    });
+    await saveDb();
+    broadcastSse('auction:updated', { auction, artwork, serverTime: Date.now() });
+    res.json({ auction });
+  }
+);
+
+app.put('/api/admin/editorial', requireAdmin('editorial'), async (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const b = req.body || {};
+  if (b.heroTitle) db.editorial.heroTitle = sanitizeText(b.heroTitle, 140);
+  if (b.heroSubtitle) db.editorial.heroSubtitle = sanitizeText(b.heroSubtitle, 400);
+  if (b.heroBannerImage) {
+    const cleanImg = sanitizeImageOrDocUrl(b.heroBannerImage);
+    if (cleanImg) db.editorial.heroBannerImage = cleanImg;
+  }
+  if (b.curatorialNote) db.editorial.curatorialNote = sanitizeText(b.curatorialNote, 2000);
+  if (b.collectionStatement) db.editorial.collectionStatement = sanitizeText(b.collectionStatement, 2000);
+  if (b.artistBio) db.editorial.artistBio = sanitizeText(b.artistBio, 2000);
+  if (b.artistOrigin) db.editorial.artistOrigin = sanitizeText(b.artistOrigin, 120);
+  if (b.artistResidence) db.editorial.artistResidence = sanitizeText(b.artistResidence, 120);
+  if (Array.isArray(b.auctionRules)) {
+    db.editorial.auctionRules = b.auctionRules
+      .map((r: unknown) => sanitizeText(r, 400))
+      .filter(Boolean);
+  }
+  if (b.seoTitle) db.editorial.seoTitle = sanitizeText(b.seoTitle, 120);
+  if (b.seoDescription) db.editorial.seoDescription = sanitizeText(b.seoDescription, 280);
+
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+    action: 'UPDATE_EDITORIAL',
+    targetType: 'editorial',
+    targetId: 'global',
+    details: 'Updated editorial copy, auction rules, and SEO settings.',
+  });
+  await saveDb();
+  res.json({ editorial: db.editorial });
+});
+
+app.post(
+  '/api/admin/deposits/:id/action',
+  requireAdmin('orders'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const dep = db.deposits.find((d) => d.id === req.params.id);
+    if (!dep) {
+      res.status(404).json({ error: 'Deposit record not found.' });
+      return;
+    }
+    const action = req.body?.action;
+    if (action !== 'refund' && action !== 'forfeit') {
+      res.status(400).json({ error: 'Deposit action must be refund or forfeit.' });
+      return;
+    }
+
+    dep.status = action === 'refund' ? 'refunded' : 'forfeited';
+    dep.updatedAt = new Date().toISOString();
+
+    createNotification(
+      db,
+      {
+        userId: dep.userId,
+        type: 'deposit',
+        title: action === 'refund' ? 'Deposit Refunded by Gallery' : 'Security Deposit Forfeited',
+        message:
+          action === 'refund'
+            ? `Deposit of IDR ${dep.amount.toLocaleString('en-US')} (${dep.paymentRef}) has been refunded.`
+            : `Deposit of IDR ${dep.amount.toLocaleString('en-US')} (${dep.paymentRef}) was forfeited per auction rules.`,
+        auctionId: dep.auctionId,
+      },
+      broadcastSse
+    );
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: action === 'refund' ? 'REFUND_DEPOSIT' : 'FORFEIT_DEPOSIT',
+      targetType: 'deposit',
+      targetId: dep.id,
+      details: `${action.toUpperCase()} deposit ${dep.paymentRef} (${dep.userName}).`,
+    });
+    await saveDb();
+    res.json({ deposit: dep });
+  }
+);
+
+app.patch('/api/admin/orders/:id', requireAdmin('orders'), async (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const order = db.orders.find((o) => o.id === req.params.id);
+  if (!order) {
+    res.status(404).json({ error: 'Order not found.' });
+    return;
+  }
+
+  if (req.body?.paymentStatus) order.paymentStatus = req.body.paymentStatus;
+  if (req.body?.fulfillmentStatus) order.fulfillmentStatus = req.body.fulfillmentStatus;
+  if (req.body?.trackingNumber !== undefined) {
+    order.trackingNumber = sanitizeText(req.body.trackingNumber, 80);
+  }
+  order.updatedAt = new Date().toISOString();
+
+  createNotification(
+    db,
+    {
+      userId: order.buyerId,
+      type: 'order',
+      title: `Order Update ${order.orderCode}`,
+      message: `Shipping status: ${order.fulfillmentStatus}${
+        order.trackingNumber ? ` · Tracking: ${order.trackingNumber}` : ''
+      }.`,
+      artworkId: order.artworkId,
+      orderId: order.id,
+    },
+    broadcastSse
+  );
+
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+    action: 'UPDATE_ORDER',
+    targetType: 'order',
+    targetId: order.id,
+    details: `Updated ${order.orderCode}: payment=${order.paymentStatus}, fulfillment=${order.fulfillmentStatus}.`,
+  });
+  await saveDb();
+  broadcastSse('artwork:updated', { orderId: order.id });
+  res.json({ order });
+});
+
+app.put('/api/admin/settings', requireAdmin('settings'), async (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const b = req.body || {};
+  if (b.volumetricDivisor) db.settings.volumetricDivisor = Math.max(1000, Number(b.volumetricDivisor));
+  if (b.ratePerKgIdr !== undefined) db.settings.ratePerKgIdr = Math.max(1000, Number(b.ratePerKgIdr));
+  if (b.woodenCrateBaseIdr !== undefined) db.settings.woodenCrateBaseIdr = Math.max(0, Number(b.woodenCrateBaseIdr));
+  if (b.woodenCratePerM2Idr !== undefined) db.settings.woodenCratePerM2Idr = Math.max(0, Number(b.woodenCratePerM2Idr));
+  if (b.insuranceRatePercent !== undefined) db.settings.insuranceRatePercent = Math.max(0, Number(b.insuranceRatePercent));
+  if (b.pickupAddress) db.settings.pickupAddress = sanitizeText(b.pickupAddress, 280);
+  if (Array.isArray(b.paymentMethods)) {
+    db.settings.paymentMethods = b.paymentMethods;
+  }
+  if (Array.isArray(b.categories) && b.categories.length > 0) {
+    const cleanCats: GalleryCategory[] = [];
+    for (const c of b.categories) {
+      if (!c || typeof c !== 'object') continue;
+      const name = sanitizeText((c as Record<string, unknown>).name, 60);
+      const modeRaw = (c as Record<string, unknown>).defaultPreviewMode;
+      const mode: ResolvedPreviewMode =
+        modeRaw === 'pedestal' || modeRaw === 'none' ? modeRaw : 'room';
+      if (name && !cleanCats.some((x) => x.name.toLowerCase() === name.toLowerCase())) {
+        cleanCats.push({
+          id: sanitizeText((c as Record<string, unknown>).id, 60) || `cat-${crypto.randomBytes(4).toString('hex')}`,
+          name,
+          defaultPreviewMode: mode,
+        });
+      }
+    }
+    if (cleanCats.length > 0) {
+      db.settings.categories = cleanCats;
+      db.settings.categoryPreviewModes = Object.fromEntries(
+        cleanCats.map((c) => [c.name, c.defaultPreviewMode])
+      );
+    }
+  } else if (b.categoryPreviewModes && typeof b.categoryPreviewModes === 'object') {
+    const categories = db.settings.categories || [];
+    for (const cat of categories) {
+      const val = (b.categoryPreviewModes as Record<string, unknown>)[cat.name];
+      if (val === 'room' || val === 'pedestal' || val === 'none') {
+        cat.defaultPreviewMode = val;
+      }
+    }
+    db.settings.categories = categories;
+    db.settings.categoryPreviewModes = Object.fromEntries(
+      categories.map((c) => [c.name, c.defaultPreviewMode])
+    );
+  }
+
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+    action: 'UPDATE_SETTINGS',
+    targetType: 'settings',
+    targetId: 'system',
+    details: 'Updated preview configuration, volumetric shipping, wooden crate, insurance, and payment settings.',
+  });
+  await saveDb();
+  broadcastSse('artwork:updated', { settings: db.settings });
+  res.json({ settings: db.settings });
+});
+
+app.post('/api/admin/staff', requireAdmin(), async (req: AuthenticatedRequest, res) => {
+  if (req.user!.role !== 'owner') {
+    res.status(403).json({ error: 'Only the Owner can manage staff accounts.' });
+    return;
+  }
+  const db = loadDb();
+  const name = sanitizeText(req.body?.name, 80);
+  const email = sanitizeText(req.body?.email, 120).toLowerCase();
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const permissions = Array.isArray(req.body?.permissions) ? req.body.permissions : ['catalog', 'orders'];
+
+  if (!name || !email.includes('@') || password.length < 6) {
+    res.status(400).json({ error: 'Name, valid email, and password (min. 6 characters) are required.' });
+    return;
+  }
+  if (db.accounts.some((a) => a.email === email)) {
+    res.status(409).json({ error: 'Email is already registered.' });
+    return;
+  }
+
+  const staffId = `usr-stf-${crypto.randomBytes(4).toString('hex')}`;
+  db.accounts.push({
+    id: staffId,
+    name,
+    email,
+    alias: 'Staff Curator',
+    role: 'staff',
+    permissions,
+    passwordHash: hashPassword(password),
+    createdAt: new Date().toISOString(),
+  });
+
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: 'owner',
+    action: 'CREATE_STAFF',
+    targetType: 'account',
+    targetId: staffId,
+    details: `Added staff account ${name} (${email}) with permissions: ${permissions.join(', ')}.`,
+  });
+  await saveDb();
+  res.json({ ok: true });
+});
+
+app.delete('/api/admin/staff/:id', requireAdmin(), async (req: AuthenticatedRequest, res) => {
+  if (req.user!.role !== 'owner') {
+    res.status(403).json({ error: 'Only the Owner can remove staff accounts.' });
+    return;
+  }
+  const db = loadDb();
+  const idx = db.accounts.findIndex((a) => a.id === req.params.id && a.role === 'staff');
+  if (idx === -1) {
+    res.status(404).json({ error: 'Staff account not found.' });
+    return;
+  }
+  const removed = db.accounts[idx];
+  db.accounts.splice(idx, 1);
+
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: 'owner',
+    action: 'REMOVE_STAFF',
+    targetType: 'account',
+    targetId: removed.id,
+    details: `Removed staff account access for ${removed.email}.`,
+  });
+  await saveDb();
+  res.json({ ok: true });
+});
+
+// --- Server Startup with Vite Dev Middleware or Static Production ---
+async function startServer() {
+  loadDb();
+  startAuctionScheduler(broadcastSse);
+
+  const isProd = process.env.NODE_ENV === 'production';
+  if (!isProd) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true, hmr: false, ws: false },
+      appType: 'spa',
+    });
+    app.get('/@vite/client', (_req, res) => {
+      res.type('application/javascript').send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    invalidate() {},
+    decline() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+}
+const BaseHTMLElement = typeof HTMLElement !== 'undefined' ? HTMLElement : class {};
+export class ErrorOverlay extends BaseHTMLElement {}
+`);
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.use((_req, res) => {
+      const indexHtml = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexHtml)) {
+        res.sendFile(indexHtml);
+      } else {
+        res.status(404).send('Build not found');
+      }
+    });
+  }
+
+  const port = Number(process.env.PORT) || 3000;
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Soullmon Gallery platform listening on http://0.0.0.0:${port}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start Soullmon Gallery server:', err);
+  process.exit(1);
+});

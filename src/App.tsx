@@ -1,0 +1,725 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Menu, ShoppingBag, X } from 'lucide-react';
+import {
+  api,
+  setBuyerToken,
+  type BootstrapResponse,
+  type PublicAuction,
+} from './api';
+import type {
+  Artwork,
+  AuthSessionUser,
+  DepositRecord,
+  Order,
+  UserNotification,
+} from '../shared/types';
+import { CatalogView } from './components/CatalogView';
+import { LiveAuctionsView } from './components/LiveAuctionsView';
+import { StudioView } from './components/StudioView';
+import { CollectorsView } from './components/CollectorsView';
+import { BuyerPortalView } from './components/BuyerPortalView';
+import { CmsView } from './components/CmsView';
+import { ArtworkDetailModal } from './components/ArtworkDetailModal';
+import { CheckoutModal } from './components/CheckoutModal';
+import { BuyerAuthModal } from './components/BuyerAuthModal';
+import { CartDrawerModal } from './components/CartDrawerModal';
+
+type ActiveRoute = 'catalog' | 'auctions' | 'archive' | 'collectors' | 'portal' | 'cms';
+
+function detectInitialRoute(): ActiveRoute {
+  if (typeof window === 'undefined') return 'catalog';
+  const { pathname, hash, search } = window.location;
+  if (pathname === '/cms' || hash === '#cms' || new URLSearchParams(search).has('cms')) {
+    return 'cms';
+  }
+  return 'catalog';
+}
+
+export const App: React.FC = () => {
+  const [route, setRoute] = useState<ActiveRoute>(detectInitialRoute);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [nowTickMs, setNowTickMs] = useState(() => Date.now());
+
+  // Buyer auth & personal ledger
+  const [buyerUser, setBuyerUser] = useState<AuthSessionUser | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authPromptNotice, setAuthPromptNotice] = useState('');
+  const [pendingCartCheckout, setPendingCartCheckout] = useState(false);
+  const [myDeposits, setMyDeposits] = useState<DepositRecord[]>([]);
+  const [myOrders, setMyOrders] = useState<Order[]>([]);
+  const [myNotifications, setMyNotifications] = useState<UserNotification[]>([]);
+
+  // Shopping cart persisted in localStorage
+  const [cartIds, setCartIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('soullmon_cart_ids');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
+  const [unavailableCartRemovedCount, setUnavailableCartRemovedCount] = useState(0);
+
+  // Detail & Checkout modals
+  const [selectedArtworkId, setSelectedArtworkId] = useState<string | null>(null);
+  const [checkoutState, setCheckoutState] = useState<{
+    open: boolean;
+    mode: 'direct' | 'buy_now' | 'settle_order' | 'cart';
+    artwork: Artwork | null;
+    cartArtworks?: Artwork[];
+    auctionId?: string;
+    buyNowPrice?: number;
+    existingOrder?: Order | null;
+  }>({
+    open: false,
+    mode: 'direct',
+    artwork: null,
+  });
+
+  const fetchBootstrap = useCallback(async () => {
+    try {
+      const data = await api.bootstrap();
+      setBootstrap(data);
+      setServerOffsetMs(data.serverTime - Date.now());
+      if (data.editorial?.seoTitle) {
+        document.title = data.editorial.seoTitle;
+      }
+      setLoadError('');
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to load gallery data.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const fetchBuyerOverview = useCallback(async () => {
+    if (!buyerUser) return;
+    try {
+      const data = await api.getBuyerOverview();
+      setMyDeposits(data.deposits);
+      setMyOrders(data.orders);
+      setMyNotifications(data.notifications);
+    } catch {
+      // Ignore if session expired
+    }
+  }, [buyerUser]);
+
+  useEffect(() => {
+    const syncRouteFromUrl = () => {
+      const { pathname, hash, search } = window.location;
+      if (pathname === '/cms' || hash === '#cms' || new URLSearchParams(search).has('cms')) {
+        setRoute('cms');
+      }
+    };
+    window.addEventListener('hashchange', syncRouteFromUrl);
+    window.addEventListener('popstate', syncRouteFromUrl);
+    return () => {
+      window.removeEventListener('hashchange', syncRouteFromUrl);
+      window.removeEventListener('popstate', syncRouteFromUrl);
+    };
+  }, []);
+
+  useEffect(() => {
+    fetchBootstrap();
+    api
+      .getAuthStatus(false)
+      .then((res) => {
+        if (res.user && res.user.role === 'buyer') {
+          setBuyerUser(res.user);
+        }
+      })
+      .catch(() => undefined);
+  }, [fetchBootstrap]);
+
+  useEffect(() => {
+    if (buyerUser) {
+      fetchBuyerOverview();
+      fetchBootstrap();
+    } else {
+      setMyDeposits([]);
+      setMyOrders([]);
+      setMyNotifications([]);
+    }
+  }, [buyerUser, fetchBuyerOverview, fetchBootstrap]);
+
+  // 1-second UI tick for server-synced countdowns
+  useEffect(() => {
+    const id = setInterval(() => setNowTickMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // SSE Real-time Event Stream
+  useEffect(() => {
+    const es = new EventSource('/api/stream');
+
+    es.addEventListener('time_sync', (ev) => {
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data);
+        if (typeof parsed.serverTime === 'number') {
+          setServerOffsetMs(parsed.serverTime - Date.now());
+        }
+      } catch {
+        // ignore parse error
+      }
+    });
+
+    es.addEventListener('bid:placed', (ev) => {
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as {
+          auction: PublicAuction;
+          serverTime?: number;
+        };
+        if (parsed.serverTime) setServerOffsetMs(parsed.serverTime - Date.now());
+        setBootstrap((prev) => {
+          if (!prev) return prev;
+          const nextAuctions = prev.auctions.map((a) =>
+            a.id === parsed.auction.id
+              ? { ...parsed.auction, myAutoBidMax: a.myAutoBidMax }
+              : a
+          );
+          return { ...prev, auctions: nextAuctions };
+        });
+      } catch {
+        // ignore
+      }
+    });
+
+    es.addEventListener('auction:updated', () => {
+      fetchBootstrap();
+      fetchBuyerOverview();
+    });
+
+    es.addEventListener('artwork:updated', () => {
+      fetchBootstrap();
+    });
+
+    es.addEventListener('notification', (ev) => {
+      try {
+        const notif = JSON.parse((ev as MessageEvent).data) as UserNotification;
+        if (notif.userId === 'all' || (buyerUser && notif.userId === buyerUser.id)) {
+          setMyNotifications((prev) =>
+            prev.some((x) => x.id === notif.id) ? prev : [notif, ...prev]
+          );
+          fetchBuyerOverview();
+        }
+      } catch {
+        // ignore
+      }
+    });
+
+    return () => es.close();
+  }, [buyerUser, fetchBootstrap, fetchBuyerOverview]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('soullmon_cart_ids', JSON.stringify(cartIds));
+    } catch {
+      // ignore storage errors
+    }
+  }, [cartIds]);
+
+  // Prune any cart items that are no longer purchasable
+  useEffect(() => {
+    if (!bootstrap?.artworks) return;
+    const purchasable = new Set(
+      bootstrap.artworks
+        .filter((a) => a.status === 'available' && a.saleMode !== 'auction')
+        .map((a) => a.id)
+    );
+    setCartIds((prev) => {
+      const next = prev.filter((id) => purchasable.has(id));
+      const diff = prev.length - next.length;
+      if (diff > 0) {
+        setUnavailableCartRemovedCount((c) => c + diff);
+        return next;
+      }
+      return prev;
+    });
+  }, [bootstrap?.artworks]);
+
+  const cartArtworks = useMemo(() => {
+    if (!bootstrap?.artworks) return [];
+    const map = new Map(bootstrap.artworks.map((a) => [a.id, a]));
+    return cartIds
+      .map((id) => map.get(id))
+      .filter((a): a is Artwork => Boolean(a && a.status === 'available' && a.saleMode !== 'auction'));
+  }, [bootstrap?.artworks, cartIds]);
+
+  const handleAddToCart = useCallback(
+    (art: Artwork) => {
+      if (art.status !== 'available' || art.saleMode === 'auction') return;
+      if (cartIds.includes(art.id)) {
+        setCartDrawerOpen(true);
+        return;
+      }
+      setCartIds((prev) => [...prev, art.id]);
+    },
+    [cartIds]
+  );
+
+  const handleRemoveFromCart = useCallback((artworkId: string) => {
+    setCartIds((prev) => prev.filter((id) => id !== artworkId));
+  }, []);
+
+  const handleProceedCartCheckout = useCallback(() => {
+    if (cartArtworks.length === 0) return;
+    setCartDrawerOpen(false);
+    if (!buyerUser) {
+      setPendingCartCheckout(true);
+      setAuthPromptNotice('Sign in or register a collector account to complete your cart checkout.');
+      setAuthModalOpen(true);
+      return;
+    }
+    setCheckoutState({
+      open: true,
+      mode: 'cart',
+      artwork: cartArtworks[0],
+      cartArtworks,
+    });
+  }, [buyerUser, cartArtworks]);
+
+  const selectedArtwork =
+    bootstrap?.artworks.find((a) => a.id === selectedArtworkId) || null;
+  const selectedAuction = selectedArtwork
+    ? bootstrap?.auctions.find(
+        (a) =>
+          a.artworkId === selectedArtwork.id &&
+          (a.status === 'active' || a.status === 'scheduled' || a.status === 'paused')
+      ) || null
+    : null;
+
+  const unreadNotifCount = myNotifications.filter((n) => !n.read).length;
+
+  const navigate = (next: ActiveRoute) => {
+    setRoute(next);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#1C1917]">
+      {/* Top Bar Contract: 3 zones separated by gap-8, single-line controls */}
+      <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-stone-200">
+        <div className="max-w-[1380px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Single-element Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => navigate('catalog')}
+            className="font-serif-display text-xl font-semibold uppercase tracking-tight text-stone-900 whitespace-nowrap shrink-0 text-left"
+          >
+            Soullmon Gallery
+          </button>
+
+          {/* Zone 2: 5 concise single-line text nav links */}
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-stone-600">
+            <button
+              type="button"
+              onClick={() => navigate('catalog')}
+              className={`whitespace-nowrap shrink-0 hover:text-stone-900 transition-colors ${
+                route === 'catalog' ? 'text-stone-900 underline underline-offset-8' : ''
+              }`}
+            >
+              Catalog
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('auctions')}
+              className={`whitespace-nowrap shrink-0 hover:text-stone-900 transition-colors ${
+                route === 'auctions' ? 'text-stone-900 underline underline-offset-8' : ''
+              }`}
+            >
+              Live Auctions
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('archive')}
+              className={`whitespace-nowrap shrink-0 hover:text-stone-900 transition-colors ${
+                route === 'archive' ? 'text-stone-900 underline underline-offset-8' : ''
+              }`}
+            >
+              Archive
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('collectors')}
+              className={`whitespace-nowrap shrink-0 hover:text-stone-900 transition-colors ${
+                route === 'collectors' ? 'text-stone-900 underline underline-offset-8' : ''
+              }`}
+            >
+              Collectors
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('portal')}
+              className={`whitespace-nowrap shrink-0 hover:text-stone-900 transition-colors ${
+                route === 'portal' ? 'text-stone-900 underline underline-offset-8' : ''
+              }`}
+            >
+              Orders & COA{unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}
+            </button>
+          </nav>
+
+          {/* Zone 3: Cart & Sign In */}
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setUnavailableCartRemovedCount(0);
+                setCartDrawerOpen(true);
+              }}
+              aria-label="Open acquisition cart"
+              className="relative inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-stone-300 text-stone-800 hover:bg-stone-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <ShoppingBag className="w-4 h-4" />
+              <span className="hidden sm:inline">Cart</span>
+              {cartArtworks.length > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-[#1E3A8A] text-white text-[10px] font-semibold tabular-nums">
+                  {cartArtworks.length}
+                </span>
+              )}
+            </button>
+
+            {buyerUser ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setBuyerToken(null);
+                  setBuyerUser(null);
+                }}
+                className="hidden md:inline-flex items-center px-4 py-2 text-xs font-medium border border-stone-300 text-stone-800 hover:bg-stone-100 transition-colors whitespace-nowrap shrink-0"
+              >
+                {buyerUser.name} · Sign Out
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingCartCheckout(false);
+                  setAuthPromptNotice('');
+                  setAuthModalOpen(true);
+                }}
+                className="hidden md:inline-flex items-center px-4 py-2 text-xs font-medium text-white bg-[#1C1917] hover:bg-[#1E3A8A] transition-colors whitespace-nowrap shrink-0"
+              >
+                Collector Sign In
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Navigation menu"
+              className="md:hidden p-2 text-stone-800"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Drawer */}
+        {mobileMenuOpen && (
+          <div className="md:hidden border-t border-stone-200 bg-white px-6 py-4 space-y-3 text-sm">
+            {[
+              { id: 'catalog' as const, label: 'Catalog' },
+              { id: 'auctions' as const, label: 'Live Auctions' },
+              { id: 'archive' as const, label: 'Archive' },
+              { id: 'collectors' as const, label: 'Collectors' },
+              {
+                id: 'portal' as const,
+                label: `Orders & COA${unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}`,
+              },
+            ].map((item) => (
+              <button
+                type="button"
+                key={item.id}
+                onClick={() => navigate(item.id)}
+                className="block w-full text-left py-1.5 font-medium text-stone-800"
+              >
+                {item.label}
+              </button>
+            ))}
+            <div className="pt-2 border-t border-stone-100 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setCartDrawerOpen(true);
+                }}
+                className="w-full border border-stone-300 py-2 text-xs font-medium flex items-center justify-center gap-2"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                Cart ({cartArtworks.length})
+              </button>
+              {buyerUser ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBuyerToken(null);
+                    setBuyerUser(null);
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full border border-stone-300 py-2 text-xs font-medium"
+                >
+                  Sign Out ({buyerUser.name})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingCartCheckout(false);
+                    setAuthPromptNotice('');
+                    setAuthModalOpen(true);
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full bg-[#1C1917] text-white py-2.5 text-xs font-semibold uppercase tracking-wider"
+                >
+                  Collector Sign In
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1">
+        {loading ? (
+          <div className="max-w-[1280px] mx-auto px-6 py-24 text-center text-sm text-stone-500">
+            Loading gallery collection and auction sessions...
+          </div>
+        ) : loadError || !bootstrap ? (
+          <div className="max-w-lg mx-auto px-6 py-24 text-center space-y-4">
+            <p className="text-sm text-red-700">{loadError || 'Failed to load gallery.'}</p>
+            <button
+              type="button"
+              onClick={fetchBootstrap}
+              className="bg-[#1C1917] text-white px-5 py-2 text-xs font-medium"
+            >
+              Reload
+            </button>
+          </div>
+        ) : (
+          <>
+            {route === 'catalog' && (
+              <CatalogView
+                artworks={bootstrap.artworks}
+                auctions={bootstrap.auctions}
+                editorial={bootstrap.editorial}
+                settings={bootstrap.settings}
+                serverOffsetMs={serverOffsetMs}
+                nowTickMs={nowTickMs}
+                cartIds={cartIds}
+                onAddToCart={handleAddToCart}
+                onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
+                onJumpToLiveAuctions={() => navigate('auctions')}
+              />
+            )}
+
+            {route === 'auctions' && (
+              <LiveAuctionsView
+                artworks={bootstrap.artworks}
+                auctions={bootstrap.auctions}
+                editorial={bootstrap.editorial}
+                serverOffsetMs={serverOffsetMs}
+                nowTickMs={nowTickMs}
+                onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
+              />
+            )}
+
+            {route === 'archive' && (
+              <StudioView
+                editorial={bootstrap.editorial}
+                artworks={bootstrap.artworks}
+                auctions={bootstrap.auctions}
+                onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
+              />
+            )}
+
+            {route === 'collectors' && (
+              <CollectorsView
+                collectors={bootstrap.collectors || []}
+                artworks={bootstrap.artworks}
+                onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
+              />
+            )}
+
+            {route === 'portal' && (
+              <BuyerPortalView
+                user={buyerUser}
+                artworks={bootstrap.artworks}
+                editorial={bootstrap.editorial}
+                deposits={myDeposits}
+                orders={myOrders}
+                notifications={myNotifications}
+                onRequireAuth={() => setAuthModalOpen(true)}
+                onMarkNotificationsRead={async () => {
+                  await api.markNotificationsRead();
+                  fetchBuyerOverview();
+                }}
+                onSettleAuctionOrder={(order, art) =>
+                  setCheckoutState({
+                    open: true,
+                    mode: 'settle_order',
+                    artwork: art,
+                    existingOrder: order,
+                  })
+                }
+              />
+            )}
+
+            {route === 'cms' && (
+              <CmsView
+                onDataMutated={() => {
+                  fetchBootstrap();
+                  fetchBuyerOverview();
+                }}
+              />
+            )}
+          </>
+        )}
+      </main>
+
+      {/* Clean Minimal Footer */}
+      <footer className="no-print border-t border-stone-200 bg-white mt-auto">
+        <div className="max-w-[1380px] mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500">
+          <span>© 2026 SOULLMON GALLERY · SOUTH JAKARTA</span>
+          <div className="flex items-center gap-6">
+            <button type="button" onClick={() => navigate('auctions')} className="hover:text-stone-900">
+              Auction Rules
+            </button>
+            <button type="button" onClick={() => navigate('portal')} className="hover:text-stone-900">
+              Verify COA
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {/* Modals */}
+      <ArtworkDetailModal
+        artwork={selectedArtwork}
+        auction={selectedAuction}
+        settings={bootstrap?.settings}
+        serverOffsetMs={serverOffsetMs}
+        user={buyerUser}
+        myDeposits={myDeposits}
+        cartIds={cartIds}
+        onClose={() => setSelectedArtworkId(null)}
+        onRequireAuth={() => {
+          setPendingCartCheckout(false);
+          setAuthPromptNotice('');
+          setAuthModalOpen(true);
+        }}
+        onDepositConfirmed={(dep) => {
+          setMyDeposits((prev) => [dep, ...prev]);
+          fetchBuyerOverview();
+        }}
+        onAuctionUpdated={(updatedAuc) => {
+          setBootstrap((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  auctions: prev.auctions.map((a) =>
+                    a.id === updatedAuc.id ? updatedAuc : a
+                  ),
+                }
+              : prev
+          );
+        }}
+        onOpenDirectCheckout={(art) => {
+          setSelectedArtworkId(null);
+          setCheckoutState({
+            open: true,
+            mode: 'direct',
+            artwork: art,
+          });
+        }}
+        onOpenBuyNowCheckout={(art, auc) => {
+          setSelectedArtworkId(null);
+          setCheckoutState({
+            open: true,
+            mode: 'buy_now',
+            artwork: art,
+            auctionId: auc.id,
+            buyNowPrice: auc.buyItNowPrice || art.priceIdr,
+          });
+        }}
+        onAddToCart={handleAddToCart}
+        onOpenCart={() => {
+          setSelectedArtworkId(null);
+          setCartDrawerOpen(true);
+        }}
+      />
+
+      <CartDrawerModal
+        open={cartDrawerOpen}
+        onClose={() => setCartDrawerOpen(false)}
+        cartArtworks={cartArtworks}
+        unavailableCount={unavailableCartRemovedCount}
+        user={buyerUser}
+        onRemoveItem={handleRemoveFromCart}
+        onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
+        onProceedToCheckout={handleProceedCartCheckout}
+      />
+
+      {bootstrap && (
+        <CheckoutModal
+          open={checkoutState.open}
+          onClose={() => setCheckoutState((s) => ({ ...s, open: false }))}
+          artwork={checkoutState.artwork}
+          cartArtworks={checkoutState.cartArtworks}
+          mode={checkoutState.mode}
+          auctionId={checkoutState.auctionId}
+          buyNowPrice={checkoutState.buyNowPrice}
+          existingOrder={checkoutState.existingOrder}
+          settings={bootstrap.settings}
+          user={buyerUser}
+          onRequireAuth={() => {
+            setAuthPromptNotice('Sign in or create a collector account to complete your purchase.');
+            setAuthModalOpen(true);
+          }}
+          onCompleted={(_order, purchasedIds) => {
+            if (purchasedIds && purchasedIds.length > 0) {
+              setCartIds((prev) => prev.filter((id) => !purchasedIds.includes(id)));
+            }
+            fetchBootstrap();
+            fetchBuyerOverview();
+          }}
+        />
+      )}
+
+      <BuyerAuthModal
+        open={authModalOpen}
+        promptNotice={authPromptNotice}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setPendingCartCheckout(false);
+          setAuthPromptNotice('');
+        }}
+        onAuthenticated={(usr) => {
+          setBuyerUser(usr);
+          setAuthPromptNotice('');
+          if (pendingCartCheckout && cartArtworks.length > 0) {
+            setPendingCartCheckout(false);
+            setCheckoutState({
+              open: true,
+              mode: 'cart',
+              artwork: cartArtworks[0],
+              cartArtworks,
+            });
+          } else {
+            setPendingCartCheckout(false);
+          }
+        }}
+      />
+    </div>
+  );
+};
+
+export default App;

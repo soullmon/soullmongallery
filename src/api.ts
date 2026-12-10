@@ -1,0 +1,404 @@
+import type {
+  Artwork,
+  AuctionSession,
+  AuditLog,
+  AuthSessionUser,
+  DepositRecord,
+  EditorialContent,
+  GalleryCategory,
+  Order,
+  PublicCollectorEntry,
+  ResolvedPreviewMode,
+  ShippingMethod,
+  ShippingQuote,
+  StaffAccount,
+  SystemSettings,
+  UserNotification,
+} from '../shared/types';
+
+export interface PublicAuction extends Omit<AuctionSession, 'reservePrice'> {
+  reserveMet: boolean;
+  myAutoBidMax: number | null;
+}
+
+export interface BootstrapResponse {
+  artworks: Artwork[];
+  auctions: PublicAuction[];
+  collectors: PublicCollectorEntry[];
+  editorial: EditorialContent;
+  settings: SystemSettings;
+  serverTime: number;
+}
+
+export interface BuyerOverviewResponse {
+  deposits: DepositRecord[];
+  orders: Order[];
+  notifications: UserNotification[];
+  myAutoBids: Record<string, number>;
+}
+
+export interface AdminOverviewResponse {
+  artworks: Artwork[];
+  auctions: AuctionSession[];
+  deposits: DepositRecord[];
+  orders: Order[];
+  editorial: EditorialContent;
+  settings: SystemSettings;
+  auditLogs: AuditLog[];
+  staffAccounts: StaffAccount[];
+  serverTime: number;
+}
+
+// Keep auth tokens strictly in JS memory (never localStorage/sessionStorage)
+let adminTokenInMemory: string | null = null;
+let buyerTokenInMemory: string | null = null;
+
+export function setAdminToken(token: string | null): void {
+  adminTokenInMemory = token;
+}
+
+export function setBuyerToken(token: string | null): void {
+  buyerTokenInMemory = token;
+}
+
+export function getActiveToken(preferAdmin = false): string | null {
+  if (preferAdmin) return adminTokenInMemory || buyerTokenInMemory;
+  return buyerTokenInMemory || adminTokenInMemory;
+}
+
+async function apiRequest<T>(
+  url: string,
+  options: RequestInit & { tokenMode?: 'buyer' | 'admin' | 'none' } = {}
+): Promise<T> {
+  const { tokenMode = 'buyer', headers, ...rest } = options;
+  const reqHeaders = new Headers(headers);
+  if (!reqHeaders.has('Content-Type') && rest.body) {
+    reqHeaders.set('Content-Type', 'application/json');
+  }
+
+  if (tokenMode === 'admin' && adminTokenInMemory) {
+    reqHeaders.set('Authorization', `Bearer ${adminTokenInMemory}`);
+  } else if (tokenMode === 'buyer') {
+    const t = buyerTokenInMemory || adminTokenInMemory;
+    if (t) reqHeaders.set('Authorization', `Bearer ${t}`);
+  }
+
+  const res = await fetch(url, { ...rest, headers: reqHeaders });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  bootstrap: () => apiRequest<BootstrapResponse>('/api/bootstrap'),
+
+  verifyCoa: (certNo: string) =>
+    apiRequest<{
+      verified: boolean;
+      accessionNumber: string;
+      title: string;
+      artist: string;
+      year: string;
+      medium: string;
+      dimensions: string;
+      coa: Artwork['coa'];
+      provenance: Artwork['provenance'];
+    }>(`/api/coa/${encodeURIComponent(certNo)}`, { tokenMode: 'none' }),
+
+  calculateShipping: (payload: {
+    artworkId?: string;
+    artworkIds?: string[];
+    method: ShippingMethod;
+    destinationCity: string;
+    woodenCrateSelected: boolean;
+    insuranceSelected: boolean;
+    declaredValue?: number;
+  }) =>
+    apiRequest<ShippingQuote>('/api/shipping/calculate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'none',
+    }),
+
+  getAuthStatus: (preferAdmin = false) =>
+    apiRequest<{
+      ownerConfigured: boolean;
+      envPasscodeActive: boolean;
+      user: AuthSessionUser | null;
+    }>('/api/auth/status', { tokenMode: preferAdmin ? 'admin' : 'buyer' }),
+
+  setupOwner: (payload: { name: string; email: string; password: string }) =>
+    apiRequest<{ token: string; user: AuthSessionUser }>('/api/auth/setup-owner', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'none',
+    }),
+
+  adminLogin: (payload: { email?: string; password: string }) =>
+    apiRequest<{ token: string; user: AuthSessionUser }>('/api/auth/admin-login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'none',
+    }),
+
+  buyerAuth: (payload: {
+    mode: 'login' | 'register';
+    name?: string;
+    email: string;
+    password: string;
+  }) =>
+    apiRequest<{ token: string; user: AuthSessionUser }>('/api/auth/buyer-session', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'none',
+    }),
+
+  getBuyerOverview: () => apiRequest<BuyerOverviewResponse>('/api/my/overview'),
+
+  markNotificationsRead: () =>
+    apiRequest<{ ok: boolean }>('/api/my/notifications/read', { method: 'POST' }),
+
+  depositBidBond: (auctionId: string) =>
+    apiRequest<{ deposit: DepositRecord; alreadyHeld?: boolean }>(
+      `/api/auctions/${auctionId}/deposit`,
+      { method: 'POST' }
+    ),
+
+  placeBid: (auctionId: string, amount: number, maxAutoBid?: number) =>
+    apiRequest<{ auction: PublicAuction; extended: boolean; message: string }>(
+      `/api/auctions/${auctionId}/bid`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ amount, maxAutoBid }),
+      }
+    ),
+
+  buyItNow: (
+    auctionId: string,
+    payload: {
+      buyerName: string;
+      buyerEmail: string;
+      buyerPhone: string;
+      paymentMethod: string;
+      shipping: {
+        method: ShippingMethod;
+        destinationCity: string;
+        address: string;
+        woodenCrateSelected: boolean;
+        insuranceSelected: boolean;
+        pickupDate?: string;
+        pickupSlot?: string;
+      };
+    }
+  ) =>
+    apiRequest<{ order: Order; auction: AuctionSession }>(
+      `/api/auctions/${auctionId}/buy-now`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  createDirectOrder: (payload: {
+    artworkId: string;
+    buyerName: string;
+    buyerEmail: string;
+    buyerPhone: string;
+    paymentMethod: string;
+    shipping: {
+      method: ShippingMethod;
+      destinationCity: string;
+      address: string;
+      woodenCrateSelected: boolean;
+      insuranceSelected: boolean;
+      pickupDate?: string;
+      pickupSlot?: string;
+    };
+  }) =>
+    apiRequest<{ order: Order }>('/api/orders/direct', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  createCartOrders: (payload: {
+    artworkIds: string[];
+    buyerName: string;
+    buyerEmail: string;
+    buyerPhone: string;
+    paymentMethod: string;
+    shipping: {
+      method: ShippingMethod;
+      destinationCity: string;
+      address: string;
+      woodenCrateSelected: boolean;
+      insuranceSelected: boolean;
+      pickupDate?: string;
+      pickupSlot?: string;
+    };
+  }) =>
+    apiRequest<{ orders: Order[]; shippingQuote: ShippingQuote; grandTotal: number }>(
+      '/api/orders/cart',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  payOrder: (
+    orderId: string,
+    payload: {
+      paymentMethod?: string;
+      buyerPhone?: string;
+      shipping?: {
+        method: ShippingMethod;
+        destinationCity: string;
+        address: string;
+        woodenCrateSelected: boolean;
+        insuranceSelected: boolean;
+        pickupDate?: string;
+        pickupSlot?: string;
+      };
+    }
+  ) =>
+    apiRequest<{ order: Order }>(`/api/orders/${orderId}/pay`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // --- Admin CMS APIs ---
+  adminOverview: () =>
+    apiRequest<AdminOverviewResponse>('/api/admin/overview', { tokenMode: 'admin' }),
+
+  adminCreateArtwork: (payload: Record<string, unknown>) =>
+    apiRequest<{ artwork: Artwork }>('/api/admin/artworks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminUpdateArtwork: (id: string, payload: Record<string, unknown>) =>
+    apiRequest<{ artwork: Artwork }>(`/api/admin/artworks/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminChangeArtworkStatus: (id: string, status: string) =>
+    apiRequest<{ artwork: Artwork }>(`/api/admin/artworks/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+      tokenMode: 'admin',
+    }),
+
+  adminToggleArtworkFeatured: (id: string, featured?: boolean) =>
+    apiRequest<{ artwork: Artwork }>(`/api/admin/artworks/${id}/featured`, {
+      method: 'PATCH',
+      body: JSON.stringify({ featured }),
+      tokenMode: 'admin',
+    }),
+
+  adminDeleteArtwork: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/artworks/${id}`, {
+      method: 'DELETE',
+      tokenMode: 'admin',
+    }),
+
+  adminCreateCategory: (payload: { name: string; defaultPreviewMode: ResolvedPreviewMode }) =>
+    apiRequest<{ category: GalleryCategory; categories: GalleryCategory[] }>(
+      '/api/admin/categories',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        tokenMode: 'admin',
+      }
+    ),
+
+  adminDeleteCategory: (id: string) =>
+    apiRequest<{ categories: GalleryCategory[] }>(`/api/admin/categories/${id}`, {
+      method: 'DELETE',
+      tokenMode: 'admin',
+    }),
+
+  adminUploadCoa: (payload: { fileName: string; mimeType: string; base64Data: string }) =>
+    apiRequest<{ documentUrl: string; documentMimeType: string }>('/api/admin/upload-coa', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminUploadPreviewImage: (payload: { fileName: string; mimeType: string; base64Data: string }) =>
+    apiRequest<{ imageUrl: string }>('/api/admin/upload-preview-image', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminCreateAuction: (payload: Record<string, unknown>) =>
+    apiRequest<{ auction: AuctionSession }>('/api/admin/auctions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminAuctionAction: (id: string, action: string, extraSeconds?: number) =>
+    apiRequest<{ auction: AuctionSession }>(`/api/admin/auctions/${id}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action, extraSeconds }),
+      tokenMode: 'admin',
+    }),
+
+  adminUpdateEditorial: (payload: Partial<EditorialContent>) =>
+    apiRequest<{ editorial: EditorialContent }>('/api/admin/editorial', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminDepositAction: (id: string, action: 'refund' | 'forfeit') =>
+    apiRequest<{ deposit: DepositRecord }>(`/api/admin/deposits/${id}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+      tokenMode: 'admin',
+    }),
+
+  adminUpdateOrder: (
+    id: string,
+    payload: {
+      paymentStatus?: Order['paymentStatus'];
+      fulfillmentStatus?: Order['fulfillmentStatus'];
+      trackingNumber?: string;
+    }
+  ) =>
+    apiRequest<{ order: Order }>(`/api/admin/orders/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminUpdateSettings: (payload: Partial<SystemSettings>) =>
+    apiRequest<{ settings: SystemSettings }>('/api/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminCreateStaff: (payload: {
+    name: string;
+    email: string;
+    password: string;
+    permissions: string[];
+  }) =>
+    apiRequest<{ ok: boolean }>('/api/admin/staff', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminDeleteStaff: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/staff/${id}`, {
+      method: 'DELETE',
+      tokenMode: 'admin',
+    }),
+};

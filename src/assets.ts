@@ -1,0 +1,131 @@
+import type {
+  Artwork,
+  GalleryCategory,
+  ResolvedPreviewMode,
+  SystemSettings,
+} from '../shared/types';
+import roomPreviewWallImg from './assets/images/room_preview_wall_1796894804345.jpg';
+import heroStudioAtelierImg from './assets/images/hero_studio_atelier_1796894803766.jpg';
+import livingRoomWallImg from './assets/images/living_room_wall_1796895903948.jpg';
+import bedroomWallImg from './assets/images/bedroom_wall_1796895904497.jpg';
+import museumWallImg from './assets/images/museum_wall_1796895904221.jpg';
+import pedestalPlinthBgImg from './assets/images/pedestal_plinth_bg_1796897276177.jpg';
+import collectorTableBgImg from './assets/images/collector_table_bg_1796897277086.jpg';
+import vitrineStudioBgImg from './assets/images/vitrine_studio_bg_1796897276973.jpg';
+
+export const GALLERY_ASSETS = {
+  roomPreviewWall: roomPreviewWallImg,
+  heroStudioAtelier: heroStudioAtelierImg,
+  livingRoomWall: livingRoomWallImg,
+  bedroomWall: bedroomWallImg,
+  museumWall: museumWallImg,
+  pedestalPlinthBg: pedestalPlinthBgImg,
+  collectorTableBg: collectorTableBgImg,
+  vitrineStudioBg: vitrineStudioBgImg,
+};
+
+export const DEFAULT_CATEGORIES: GalleryCategory[] = [
+  { id: 'cat-paintings', name: 'Paintings', defaultPreviewMode: 'room' },
+  { id: 'cat-sculptures', name: 'Sculptures & Toys', defaultPreviewMode: 'pedestal' },
+  { id: 'cat-bags', name: 'Bags & Accessories', defaultPreviewMode: 'pedestal' },
+  { id: 'cat-textiles', name: 'Textiles & Fabrics', defaultPreviewMode: 'room' },
+  { id: 'cat-prints', name: 'Prints & Editions', defaultPreviewMode: 'room' },
+  { id: 'cat-special', name: 'Special Collectibles', defaultPreviewMode: 'pedestal' },
+];
+
+export const LEGACY_CATEGORY_LABEL: Record<string, string> = {
+  Lukisan: 'Paintings',
+  'Patung & Toys': 'Sculptures & Toys',
+  'Tas & Aksesori': 'Bags & Accessories',
+  'Tekstil & Fabric': 'Textiles & Fabrics',
+  'Cetakan & Print': 'Prints & Editions',
+  'Koleksi Khusus': 'Special Collectibles',
+};
+
+export const CATEGORY_LABEL: Record<string, string> = {
+  ...LEGACY_CATEGORY_LABEL,
+  Paintings: 'Paintings',
+  'Sculptures & Toys': 'Sculptures & Toys',
+  'Bags & Accessories': 'Bags & Accessories',
+  'Textiles & Fabrics': 'Textiles & Fabrics',
+  'Prints & Editions': 'Prints & Editions',
+  'Special Collectibles': 'Special Collectibles',
+};
+
+export function getCategoryLabel(category: string): string {
+  return LEGACY_CATEGORY_LABEL[category] || category;
+}
+
+export function getGalleryCategories(settings?: SystemSettings | null): GalleryCategory[] {
+  if (settings?.categories && settings.categories.length > 0) {
+    return settings.categories;
+  }
+  return DEFAULT_CATEGORIES;
+}
+
+export function resolveArtworkPreviewMode(
+  artwork: Artwork,
+  settings?: SystemSettings | null
+): ResolvedPreviewMode {
+  if (artwork.previewMode && artwork.previewMode !== 'auto') {
+    return artwork.previewMode;
+  }
+  const normalizedCat = getCategoryLabel(artwork.category);
+  const categories = getGalleryCategories(settings);
+  const matched = categories.find(
+    (c) => c.name.toLowerCase() === normalizedCat.toLowerCase()
+  );
+  if (matched) return matched.defaultPreviewMode;
+
+  const map = settings?.categoryPreviewModes || {};
+  return map[normalizedCat] || map[artwork.category] || 'room';
+}
+
+export function formatIdr(amount: number): string {
+  return `Rp ${Math.round(amount || 0).toLocaleString('id-ID')}`;
+}
+
+export function formatDateTime(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+export function formatCountdown(remainingMs: number): string {
+  if (remainingMs <= 0) return '00:00:00';
+  const totalSec = Math.floor(remainingMs / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const hh = String(hours).padStart(2, '0');
+  const mm = String(mins).padStart(2, '0');
+  const ss = String(secs).padStart(2, '0');
+  return days > 0 ? `${days}d ${hh}:${mm}:${ss}` : `${hh}:${mm}:${ss}`;
+}
+
+export const ARTWORK_STATUS_LABEL: Record<string, string> = {
+  draft: 'Internal Draft',
+  available: 'Available (Direct Buy)',
+  in_auction: 'Live Auction',
+  upcoming: 'Upcoming Auction',
+  sold: 'Sold',
+  archived: 'Archived',
+};
+
+export const AUCTION_STATUS_LABEL: Record<string, string> = {
+  scheduled: 'Scheduled',
+  active: 'Live',
+  paused: 'Paused',
+  ended: 'Ended (No Winner)',
+  settled: 'Settled (Sold)',
+  cancelled: 'Cancelled',
+};

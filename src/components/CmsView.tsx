@@ -1,0 +1,2667 @@
+import React, { useEffect, useState } from 'react';
+import {
+  LayoutGrid,
+  Gavel,
+  FileText,
+  Package,
+  Settings,
+  Plus,
+  LogOut,
+  Printer,
+  Trash2,
+  Shield,
+  Upload,
+  Star,
+  RotateCcw,
+  Tag,
+  X,
+  FileText as FileDocIcon,
+} from 'lucide-react';
+import { api, setAdminToken, type AdminOverviewResponse } from '../api';
+import {
+  ARTWORK_STATUS_LABEL,
+  AUCTION_STATUS_LABEL,
+  formatDateTime,
+  formatIdr,
+  getCategoryLabel,
+  getGalleryCategories,
+  resolveArtworkPreviewMode,
+} from '../assets';
+import type {
+  AdminPermission,
+  Artwork,
+  ArtworkCategory,
+  ArtworkPreviewMode,
+  ArtworkPreviewSettings,
+  ArtworkStatus,
+  AuthSessionUser,
+  EditorialContent,
+  Order,
+  ProvenanceEntry,
+  ResolvedPreviewMode,
+  SystemSettings,
+} from '../../shared/types';
+import { ArtworkImage } from './ArtworkImage';
+
+interface CmsViewProps {
+  onDataMutated: () => void;
+}
+
+type CmsTab = 'catalog' | 'auctions' | 'editorial' | 'orders' | 'settings';
+
+export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
+  const [adminUser, setAdminUser] = useState<AuthSessionUser | null>(null);
+  const [ownerConfigured, setOwnerConfigured] = useState<boolean>(true);
+  const [envPasscodeActive, setEnvPasscodeActive] = useState<boolean>(false);
+  const [checkingAuth, setCheckingAuth] = useState<boolean>(true);
+
+  // Auth forms
+  const [authName, setAuthName] = useState('Soullmon Owner');
+  const [authEmail, setAuthEmail] = useState('owner@soullmongallery.id');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+
+  // CMS Data
+  const [activeTab, setActiveTab] = useState<CmsTab>('catalog');
+  const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
+  const [cmsFeedback, setCmsFeedback] = useState<string>('');
+  const [cmsError, setCmsError] = useState<string>('');
+
+  // Artwork form state
+  const createEmptyArtForm = (defaultCat = 'Paintings') => ({
+    accessionNumber: '',
+    title: '',
+    artist: 'Soullmon',
+    category: defaultCat as ArtworkCategory,
+    medium: '',
+    year: String(new Date().getFullYear()),
+    widthCm: 100,
+    heightCm: 120,
+    depthCm: 4,
+    weightKg: 6,
+    condition: 'Mint — Studio Original',
+    edition: 'Unique Work (1/1)',
+    priceIdr: 20000000,
+    saleMode: 'both' as 'direct' | 'auction' | 'both',
+    status: 'available' as ArtworkStatus,
+    images: ['/gallery/featured.jpeg'] as string[],
+    story: '',
+    provenance: [
+      {
+        year: String(new Date().getFullYear()),
+        event: 'Completed at Soullmon Studio',
+        holder: 'Soullmon Studio',
+      },
+    ] as ProvenanceEntry[],
+    certificateNo: '',
+    signedBy: 'Soullmon',
+    coaNotes: 'Hand-signed on the reverse with studio embossed seal.',
+    coaDocumentUrl: '',
+    coaDocumentMimeType: '',
+    previewMode: 'auto' as ArtworkPreviewMode,
+    previewImageUrl: '',
+    previewSettings: {
+      defaultWallPreset: 'living_room',
+      defaultPedestalPreset: 'pedestal',
+      defaultWallWidthCm: 340,
+      defaultSurfaceWidthCm: 140,
+      defaultFrameTone: 'walnut',
+      allowCustomUpload: true,
+      allowDimensionControls: true,
+      allowFrameSelection: true,
+    } as ArtworkPreviewSettings,
+    featured: false,
+  });
+
+  const [showArtForm, setShowArtForm] = useState(false);
+  const [editingArtId, setEditingArtId] = useState<string | null>(null);
+  const [artForm, setArtForm] = useState(() => createEmptyArtForm('Paintings'));
+  const [coaUploading, setCoaUploading] = useState(false);
+  const [previewImgUploading, setPreviewImgUploading] = useState(false);
+
+  // Category & Featured filters
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryMode, setNewCategoryMode] = useState<ResolvedPreviewMode>('room');
+  const [confirmDeleteCategoryId, setConfirmDeleteCategoryId] = useState<string | null>(null);
+  const [confirmDeleteArtworkId, setConfirmDeleteArtworkId] = useState<string | null>(null);
+  const [catalogFilter, setCatalogFilter] = useState<'all' | 'featured'>('all');
+
+  // New Auction form state
+  const [auctionForm, setAuctionForm] = useState({
+    artworkId: '',
+    title: '',
+    openingBid: 12000000,
+    bidIncrement: 500000,
+    reservePrice: 15000000,
+    buyItNowEnabled: true,
+    buyItNowPrice: 25000000,
+    requireDeposit: true,
+    depositAmount: 1500000,
+    antiSnipeWindowSec: 120,
+    antiSnipeExtendSec: 120,
+    durationMinutes: 60,
+    startNow: true,
+    startTime: '',
+  });
+
+  // Editorial & Settings local drafts
+  const [editorialDraft, setEditorialDraft] = useState<EditorialContent | null>(null);
+  const [rulesText, setRulesText] = useState('');
+  const [settingsDraft, setSettingsDraft] = useState<SystemSettings | null>(null);
+
+  // Staff creation form
+  const [staffForm, setStaffForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    permissions: ['catalog', 'orders'] as AdminPermission[],
+  });
+
+  // Tracking number input map per order
+  const [trackingInputs, setTrackingInputs] = useState<Record<string, string>>({});
+
+  const loadAdminOverview = async () => {
+    try {
+      const data = await api.adminOverview();
+      setOverview(data);
+      setEditorialDraft(data.editorial);
+      setRulesText(data.editorial.auctionRules.join('\n'));
+      setSettingsDraft(data.settings);
+      if (!auctionForm.artworkId && data.artworks.length > 0) {
+        const firstEligible =
+          data.artworks.find((a) => a.status === 'available' || a.status === 'draft') ||
+          data.artworks[0];
+        setAuctionForm((prev) => ({
+          ...prev,
+          artworkId: firstEligible.id,
+          title: `Auction — ${firstEligible.title}`,
+          openingBid: Math.round(firstEligible.priceIdr * 0.6),
+          buyItNowPrice: firstEligible.priceIdr,
+        }));
+      }
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to load CMS data.');
+    }
+  };
+
+  useEffect(() => {
+    api
+      .getAuthStatus(true)
+      .then((res) => {
+        setOwnerConfigured(res.ownerConfigured);
+        setEnvPasscodeActive(res.envPasscodeActive);
+        if (res.user && (res.user.role === 'owner' || res.user.role === 'staff')) {
+          setAdminUser(res.user);
+          loadAdminOverview();
+        }
+      })
+      .finally(() => setCheckingAuth(false));
+  }, []);
+
+  const notifyAction = (msg: string) => {
+    setCmsError('');
+    setCmsFeedback(msg);
+    onDataMutated();
+    loadAdminOverview();
+  };
+
+  const handleSetupOwner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthLoading(true);
+    try {
+      const res = await api.setupOwner({
+        name: authName,
+        email: authEmail,
+        password: authPassword,
+      });
+      setAdminToken(res.token);
+      setAdminUser(res.user);
+      setOwnerConfigured(true);
+      await loadAdminOverview();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Failed to activate owner account.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleAdminLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthLoading(true);
+    try {
+      const res = await api.adminLogin({
+        email: authEmail,
+        password: authPassword,
+      });
+      setAdminToken(res.token);
+      setAdminUser(res.user);
+      await loadAdminOverview();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'CMS sign in failed.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = () => {
+    setAdminToken(null);
+    setAdminUser(null);
+    setOverview(null);
+  };
+
+  const openEditArtwork = (art: Artwork) => {
+    setEditingArtId(art.id);
+    const ps = art.previewSettings;
+    setArtForm({
+      accessionNumber: art.accessionNumber || '',
+      title: art.title,
+      artist: art.artist,
+      category: getCategoryLabel(art.category),
+      medium: art.medium,
+      year: art.year,
+      widthCm: art.dimensions.widthCm,
+      heightCm: art.dimensions.heightCm,
+      depthCm: art.dimensions.depthCm,
+      weightKg: art.weightKg,
+      condition: art.condition,
+      edition: art.edition,
+      priceIdr: art.priceIdr,
+      saleMode: art.saleMode,
+      status: art.status,
+      images: art.images.length > 0 ? [...art.images] : ['/gallery/featured.jpeg'],
+      story: art.story,
+      provenance: Array.isArray(art.provenance)
+        ? art.provenance.map((p) => ({ ...p }))
+        : [],
+      certificateNo: art.coa.certificateNo,
+      signedBy: art.coa.signedBy || 'Soullmon',
+      coaNotes: art.coa.notes,
+      coaDocumentUrl: art.coa.documentUrl || '',
+      coaDocumentMimeType: art.coa.documentMimeType || '',
+      previewMode: art.previewMode || 'auto',
+      previewImageUrl: art.previewImageUrl || '',
+      previewSettings: {
+        defaultWallPreset: ps?.defaultWallPreset || 'living_room',
+        defaultPedestalPreset: ps?.defaultPedestalPreset || 'pedestal',
+        defaultWallWidthCm: ps?.defaultWallWidthCm ?? 340,
+        defaultSurfaceWidthCm:
+          ps?.defaultSurfaceWidthCm ?? Math.max(120, Math.round(art.dimensions.widthCm * 3.5)),
+        defaultFrameTone: ps?.defaultFrameTone || 'walnut',
+        allowCustomUpload: ps?.allowCustomUpload ?? true,
+        allowDimensionControls: ps?.allowDimensionControls ?? true,
+        allowFrameSelection: ps?.allowFrameSelection ?? true,
+      },
+      featured: art.featured,
+    });
+    setShowArtForm(true);
+  };
+
+  const handleCoaFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCmsError('');
+    setCoaUploading(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error('Failed to read certificate file.'));
+        };
+        reader.onerror = () => reject(new Error('Failed to read certificate file.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await api.adminUploadCoa({
+        fileName: file.name,
+        mimeType: file.type,
+        base64Data: dataUrl,
+      });
+      setArtForm((prev) => ({
+        ...prev,
+        coaDocumentUrl: res.documentUrl,
+        coaDocumentMimeType: res.documentMimeType,
+      }));
+      setCmsFeedback('COA document uploaded. Click Save Artwork to apply changes.');
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to upload certificate file.');
+    } finally {
+      setCoaUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handlePreviewImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCmsError('');
+    setPreviewImgUploading(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error('Failed to read preview image file.'));
+        };
+        reader.onerror = () => reject(new Error('Failed to read preview image file.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await api.adminUploadPreviewImage({
+        fileName: file.name,
+        mimeType: file.type,
+        base64Data: dataUrl,
+      });
+      setArtForm((prev) => ({
+        ...prev,
+        previewImageUrl: res.imageUrl,
+      }));
+      setCmsFeedback('Custom preview image uploaded. Click Save Artwork to apply changes.');
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to upload preview image.');
+    } finally {
+      setPreviewImgUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveArtwork = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCmsError('');
+    try {
+      const cleanedImages = artForm.images.map((u) => u.trim()).filter(Boolean);
+      const payload = {
+        accessionNumber: artForm.accessionNumber.trim(),
+        title: artForm.title,
+        artist: artForm.artist,
+        category: artForm.category,
+        medium: artForm.medium,
+        year: artForm.year,
+        widthCm: artForm.widthCm,
+        heightCm: artForm.heightCm,
+        depthCm: artForm.depthCm,
+        weightKg: artForm.weightKg,
+        condition: artForm.condition,
+        edition: artForm.edition,
+        priceIdr: artForm.priceIdr,
+        saleMode: artForm.saleMode,
+        status: artForm.status,
+        images: cleanedImages.length > 0 ? cleanedImages : ['/gallery/featured.jpeg'],
+        story: artForm.story,
+        provenance: artForm.provenance.filter(
+          (p) => p.year.trim() || p.event.trim() || p.holder.trim()
+        ),
+        certificateNo: artForm.certificateNo,
+        signedBy: artForm.signedBy,
+        coaNotes: artForm.coaNotes,
+        coaDocumentUrl: artForm.coaDocumentUrl,
+        coaDocumentMimeType: artForm.coaDocumentMimeType,
+        previewMode: artForm.previewMode,
+        previewImageUrl: artForm.previewImageUrl,
+        previewSettings: artForm.previewSettings,
+        featured: artForm.featured,
+      };
+      if (editingArtId) {
+        await api.adminUpdateArtwork(editingArtId, payload);
+        notifyAction(`Artwork "${artForm.title}" updated.`);
+      } else {
+        await api.adminCreateArtwork(payload);
+        notifyAction(`New artwork "${artForm.title}" added to catalog.`);
+      }
+      setShowArtForm(false);
+      setEditingArtId(null);
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to save artwork.');
+    }
+  };
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCategoryName.trim()) return;
+    setCmsError('');
+    try {
+      await api.adminCreateCategory({
+        name: newCategoryName.trim(),
+        defaultPreviewMode: newCategoryMode,
+      });
+      setNewCategoryName('');
+      setNewCategoryMode('room');
+      notifyAction(`Category "${newCategoryName.trim()}" added.`);
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to add category.');
+    }
+  };
+
+  const handleDeleteCategory = async (catId: string, catName: string) => {
+    setCmsError('');
+    try {
+      await api.adminDeleteCategory(catId);
+      setConfirmDeleteCategoryId(null);
+      notifyAction(`Category "${catName}" deleted.`);
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to delete category.');
+    }
+  };
+
+  const handleDeleteArtwork = async (art: Artwork) => {
+    setCmsError('');
+    try {
+      await api.adminDeleteArtwork(art.id);
+      setConfirmDeleteArtworkId(null);
+      if (editingArtId === art.id) {
+        setShowArtForm(false);
+        setEditingArtId(null);
+      }
+      notifyAction(`Artwork "${art.title}" deleted.`);
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to delete artwork.');
+    }
+  };
+
+  const handleCreateAuction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCmsError('');
+    try {
+      await api.adminCreateAuction({
+        ...auctionForm,
+        startTime: auctionForm.startNow
+          ? new Date().toISOString()
+          : auctionForm.startTime || new Date(Date.now() + 3600000).toISOString(),
+      });
+      notifyAction(`Auction session "${auctionForm.title}" created.`);
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to create auction session.');
+    }
+  };
+
+  const handleSaveEditorial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editorialDraft) return;
+    setCmsError('');
+    try {
+      await api.adminUpdateEditorial({
+        ...editorialDraft,
+        auctionRules: rulesText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      });
+      notifyAction('Editorial content, auction rules, and SEO updated.');
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to save editorial content.');
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settingsDraft) return;
+    setCmsError('');
+    try {
+      await api.adminUpdateSettings(settingsDraft);
+      notifyAction('Shipping rates, insurance, preview modes, and payment settings updated.');
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to save settings.');
+    }
+  };
+
+  if (checkingAuth) {
+    return (
+      <div className="max-w-[1280px] mx-auto px-6 py-16 text-center text-sm text-stone-500">
+        Checking CMS administrator session...
+      </div>
+    );
+  }
+
+  if (!adminUser) {
+    return (
+      <div className="max-w-md mx-auto px-6 py-16">
+        <div className="bg-white border border-stone-200 p-8 shadow-sm space-y-6">
+          <div>
+            <p className="text-xs uppercase tracking-widest text-stone-500">
+              Private Gallery Management
+            </p>
+            <h1 className="font-serif-display uppercase text-2xl font-semibold text-stone-900 mt-1">
+              {!ownerConfigured
+                ? 'Activate Gallery Owner Account'
+                : 'Soullmon Gallery CMS Sign In'}
+            </h1>
+            <p className="text-xs text-stone-600 mt-2 leading-relaxed">
+              {!ownerConfigured
+                ? 'No owner account is configured yet. Set initial owner credentials to secure the CMS console.'
+                : envPasscodeActive
+                  ? 'Enter the configured admin passcode or staff credentials.'
+                  : 'Enter owner or curator email and password to manage inventory, auctions, and orders.'}
+            </p>
+          </div>
+
+          <form
+            onSubmit={!ownerConfigured ? handleSetupOwner : handleAdminLogin}
+            className="space-y-4"
+          >
+            {!ownerConfigured && (
+              <div>
+                <label className="block text-xs font-medium text-stone-700 mb-1">
+                  Gallery Owner Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={authName}
+                  onChange={(e) => setAuthName(e.target.value)}
+                  className="w-full border border-stone-300 px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1">
+                Admin Email
+              </label>
+              <input
+                type="email"
+                required={!envPasscodeActive}
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                className="w-full border border-stone-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1">
+                Password {!ownerConfigured ? '(Min. 6 characters)' : ''}
+              </label>
+              <input
+                type="password"
+                required
+                minLength={!ownerConfigured ? 6 : 1}
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                className="w-full border border-stone-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            {authError && (
+              <div className="text-xs text-red-700 bg-red-50 border border-red-200 p-2.5">
+                {authError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={authLoading}
+              className="w-full bg-[#1C1917] text-white py-3 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] transition-colors"
+            >
+              {authLoading
+                ? 'Processing...'
+                : !ownerConfigured
+                  ? 'Activate & Enter CMS'
+                  : 'Sign In to CMS'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const can = (perm: AdminPermission) =>
+    adminUser.role === 'owner' || adminUser.permissions.includes(perm);
+
+  return (
+    <div className="max-w-[1380px] mx-auto px-6 py-8">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* CMS Sidebar (240-260px on desktop) */}
+        <aside className="lg:col-span-3 bg-white border border-stone-200 p-5 space-y-6">
+          <div className="border-b border-stone-200 pb-4">
+            <p className="text-[11px] uppercase tracking-widest text-stone-500">
+              Collection Owner CMS
+            </p>
+            <p className="font-semibold text-sm text-stone-900 mt-1">{adminUser.name}</p>
+            <p className="text-xs text-stone-500">{adminUser.email}</p>
+          </div>
+
+          <nav className="space-y-1">
+            {[
+              { id: 'catalog' as const, label: 'Catalog & COA', icon: LayoutGrid, perm: 'catalog' as const },
+              { id: 'auctions' as const, label: 'Auctions & Rules', icon: Gavel, perm: 'auctions' as const },
+              { id: 'editorial' as const, label: 'Editorial & SEO', icon: FileText, perm: 'editorial' as const },
+              { id: 'orders' as const, label: 'Orders & Deposits', icon: Package, perm: 'orders' as const },
+              { id: 'settings' as const, label: 'Settings & Audit Log', icon: Settings, perm: 'settings' as const },
+            ].map((item) => {
+              const Icon = item.icon;
+              const allowed = can(item.perm);
+              return (
+                <button
+                  type="button"
+                  key={item.id}
+                  disabled={!allowed}
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-xs font-medium text-left transition-colors ${
+                    activeTab === item.id
+                      ? 'bg-[#1C1917] text-white'
+                      : allowed
+                        ? 'text-stone-700 hover:bg-stone-100'
+                        : 'text-stone-300 cursor-not-allowed'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full flex items-center gap-2 px-3 py-2 border border-stone-200 text-xs font-medium text-stone-700 hover:bg-stone-50"
+          >
+            <LogOut className="w-4 h-4" />
+            Sign Out CMS
+          </button>
+        </aside>
+
+        {/* Main CMS Content */}
+        <main className="lg:col-span-9 space-y-6">
+          {cmsFeedback && (
+            <div className="bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs text-emerald-900">
+              {cmsFeedback}
+            </div>
+          )}
+          {cmsError && (
+            <div className="bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-800">
+              {cmsError}
+            </div>
+          )}
+
+          {/* TAB 1: CATALOG & COA */}
+          {activeTab === 'catalog' && overview && (() => {
+            const galleryCategories = getGalleryCategories(overview.settings);
+            const featuredCount = overview.artworks.filter((a) => a.featured).length;
+            const visibleArtworks =
+              catalogFilter === 'featured'
+                ? overview.artworks.filter((a) => a.featured)
+                : overview.artworks;
+
+            return (
+              <div className="space-y-6">
+                {/* Category Manager Card */}
+                <section className="bg-white border border-stone-200 p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-3">
+                    <div>
+                      <h2 className="font-serif-display uppercase text-xl font-semibold text-stone-900 flex items-center gap-2">
+                        <Tag className="w-4 h-4 text-[#1E3A8A]" />
+                        Categories & Default Preview Modes
+                      </h2>
+                      <p className="text-xs text-stone-500 mt-0.5">
+                        Create or remove storefront categories and choose whether each category defaults to Room Wall, Pedestal Display, or Photos Only.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {galleryCategories.map((cat) => (
+                      <div
+                        key={cat.id}
+                        className="inline-flex items-center gap-2 border border-stone-200 bg-[#FBF9F5] px-3 py-1.5 text-xs"
+                      >
+                        <span className="font-medium text-stone-900">{cat.name}</span>
+                        <span className="text-[11px] text-stone-500">
+                          (
+                          {cat.defaultPreviewMode === 'pedestal'
+                            ? 'Pedestal'
+                            : cat.defaultPreviewMode === 'none'
+                              ? 'Photos Only'
+                              : 'Room Wall'}
+                          )
+                        </span>
+                        {galleryCategories.length > 1 && (
+                          confirmDeleteCategoryId === cat.id ? (
+                            <span className="inline-flex items-center gap-1 ml-1 pl-2 border-l border-stone-300">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCategory(cat.id, cat.name)}
+                                className="text-red-700 font-semibold hover:underline"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCategoryId(null)}
+                                className="text-stone-500 hover:text-stone-800 ml-1"
+                              >
+                                Cancel
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteCategoryId(cat.id)}
+                              aria-label={`Delete category ${cat.name}`}
+                              className="text-stone-400 hover:text-red-700 ml-1"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  <form
+                    onSubmit={handleCreateCategory}
+                    className="flex flex-wrap items-end gap-3 pt-2 border-t border-stone-100 text-xs"
+                  >
+                    <div className="flex-1 min-w-[200px]">
+                      <label className="block text-stone-600 mb-1">New Category Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={newCategoryName}
+                        onChange={(e) => setNewCategoryName(e.target.value)}
+                        placeholder="e.g. Ceramics & Vessels"
+                        className="w-full border border-stone-300 bg-white px-3 py-2"
+                      />
+                    </div>
+                    <div className="w-56">
+                      <label className="block text-stone-600 mb-1">Default Preview Layout</label>
+                      <select
+                        value={newCategoryMode}
+                        onChange={(e) => setNewCategoryMode(e.target.value as ResolvedPreviewMode)}
+                        className="w-full border border-stone-300 bg-white px-3 py-2"
+                      >
+                        <option value="room">Wall Room Preview</option>
+                        <option value="pedestal">Display / Pedestal Preview</option>
+                        <option value="none">Photos & COA Only</option>
+                      </select>
+                    </div>
+                    <button
+                      type="submit"
+                      className="bg-[#1C1917] text-white px-4 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] transition-colors inline-flex items-center gap-1.5"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add Category
+                    </button>
+                  </form>
+                </section>
+
+                {/* Catalog & Artwork Manager */}
+                <div className="bg-white border border-stone-200 p-6 space-y-6">
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 pb-4">
+                    <div>
+                      <h2 className="font-serif-display uppercase text-2xl font-semibold text-stone-900">
+                        Catalog, Provenance & Preview Settings
+                      </h2>
+                      <p className="text-xs text-stone-500 mt-0.5">
+                        Edit any product specification, provenance history, preview environment, featured status, or delete artworks.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="inline-flex border border-stone-200 bg-[#FBF9F5] p-0.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setCatalogFilter('all')}
+                          className={`px-3 py-1.5 font-medium ${
+                            catalogFilter === 'all'
+                              ? 'bg-white text-stone-900 shadow-sm'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          All ({overview.artworks.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCatalogFilter('featured')}
+                          className={`px-3 py-1.5 font-medium inline-flex items-center gap-1 ${
+                            catalogFilter === 'featured'
+                              ? 'bg-white text-stone-900 shadow-sm'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                          Featured Works ({featuredCount})
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!showArtForm) {
+                            const defaultCat = galleryCategories[0]?.name || 'Paintings';
+                            setArtForm(createEmptyArtForm(defaultCat));
+                          }
+                          setEditingArtId(null);
+                          setShowArtForm((s) => !s);
+                        }}
+                        className="bg-[#1E3A8A] text-white px-4 py-2 text-xs font-semibold uppercase tracking-wider inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-4 h-4" />
+                        {showArtForm ? 'Close Form' : 'Add New Artwork'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {showArtForm && (
+                    <form
+                      onSubmit={handleSaveArtwork}
+                      className="bg-[#FBF9F5] border border-stone-200 p-5 space-y-6 text-xs"
+                    >
+                      <div className="flex items-center justify-between border-b border-stone-200 pb-3">
+                        <h3 className="font-semibold text-sm uppercase text-stone-900">
+                          {editingArtId ? 'Edit Artwork Specifications & Preview' : 'Add New Painting / Collectible'}
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowArtForm(false);
+                            setEditingArtId(null);
+                          }}
+                          className="text-stone-500 hover:text-stone-900"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+
+                      {/* Section 1: Core Product Information (Matches Right Panel) */}
+                      <div className="space-y-3">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                          Artwork Specifications & Edition Details
+                        </p>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          <div>
+                            <label className="block text-stone-600 mb-1">Accession Number</label>
+                            <input
+                              type="text"
+                              value={artForm.accessionNumber}
+                              onChange={(e) =>
+                                setArtForm({ ...artForm, accessionNumber: e.target.value })
+                              }
+                              placeholder="Auto-generated if blank (e.g. SG-2026-001)"
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Artwork Title</label>
+                            <input
+                              type="text"
+                              required
+                              value={artForm.title}
+                              onChange={(e) => setArtForm({ ...artForm, title: e.target.value })}
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Artist</label>
+                            <input
+                              type="text"
+                              required
+                              value={artForm.artist}
+                              onChange={(e) => setArtForm({ ...artForm, artist: e.target.value })}
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Category</label>
+                            <select
+                              value={artForm.category}
+                              onChange={(e) =>
+                                setArtForm({ ...artForm, category: e.target.value })
+                              }
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            >
+                              {galleryCategories.map((cat) => (
+                                <option key={cat.id} value={cat.name}>
+                                  {cat.name}
+                                </option>
+                              ))}
+                              {!galleryCategories.some(
+                                (c) => c.name.toLowerCase() === artForm.category.toLowerCase()
+                              ) && <option value={artForm.category}>{artForm.category}</option>}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Year</label>
+                            <input
+                              type="text"
+                              required
+                              value={artForm.year}
+                              onChange={(e) => setArtForm({ ...artForm, year: e.target.value })}
+                              className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Edition</label>
+                            <input
+                              type="text"
+                              required
+                              value={artForm.edition}
+                              onChange={(e) => setArtForm({ ...artForm, edition: e.target.value })}
+                              placeholder="e.g. Unique Work (1/1)"
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Medium / Material</label>
+                            <input
+                              type="text"
+                              required
+                              value={artForm.medium}
+                              onChange={(e) => setArtForm({ ...artForm, medium: e.target.value })}
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Condition</label>
+                            <input
+                              type="text"
+                              required
+                              value={artForm.condition}
+                              onChange={(e) =>
+                                setArtForm({ ...artForm, condition: e.target.value })
+                              }
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Direct Purchase Price (IDR)</label>
+                            <input
+                              type="number"
+                              required
+                              value={artForm.priceIdr}
+                              onChange={(e) =>
+                                setArtForm({ ...artForm, priceIdr: Number(e.target.value) })
+                              }
+                              className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Sale Mode</label>
+                            <select
+                              value={artForm.saleMode}
+                              onChange={(e) =>
+                                setArtForm({
+                                  ...artForm,
+                                  saleMode: e.target.value as 'direct' | 'auction' | 'both',
+                                })
+                              }
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            >
+                              <option value="direct">Direct Purchase Only</option>
+                              <option value="auction">Auction Only</option>
+                              <option value="both">Both (Direct Buy & Auction)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Status</label>
+                            <select
+                              value={artForm.status}
+                              onChange={(e) =>
+                                setArtForm({ ...artForm, status: e.target.value as ArtworkStatus })
+                              }
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            >
+                              <option value="draft">Draft</option>
+                              <option value="available">Available</option>
+                              <option value="upcoming">Upcoming</option>
+                              <option value="in_auction">In Auction</option>
+                              <option value="sold">Sold</option>
+                              <option value="archived">Archived</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Width × Height × Depth (cm)</label>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              <input
+                                type="number"
+                                value={artForm.widthCm}
+                                onChange={(e) =>
+                                  setArtForm({ ...artForm, widthCm: Number(e.target.value) })
+                                }
+                                className="border border-stone-300 bg-white px-2 py-2 tabular-nums"
+                                placeholder="W"
+                              />
+                              <input
+                                type="number"
+                                value={artForm.heightCm}
+                                onChange={(e) =>
+                                  setArtForm({ ...artForm, heightCm: Number(e.target.value) })
+                                }
+                                className="border border-stone-300 bg-white px-2 py-2 tabular-nums"
+                                placeholder="H"
+                              />
+                              <input
+                                type="number"
+                                value={artForm.depthCm}
+                                onChange={(e) =>
+                                  setArtForm({ ...artForm, depthCm: Number(e.target.value) })
+                                }
+                                className="border border-stone-300 bg-white px-2 py-2 tabular-nums"
+                                placeholder="D"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Actual Weight (kg)</label>
+                            <input
+                              type="number"
+                              step="0.1"
+                              value={artForm.weightKg}
+                              onChange={(e) =>
+                                setArtForm({ ...artForm, weightKg: Number(e.target.value) })
+                              }
+                              className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Section 2: Gallery Photos */}
+                      <div className="space-y-2 border-t border-stone-200 pt-4">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                            Gallery Photos (Primary & Detail Angles)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setArtForm({ ...artForm, images: [...artForm.images, ''] })
+                            }
+                            className="text-[#1E3A8A] font-medium hover:underline inline-flex items-center gap-1"
+                          >
+                            <Plus className="w-3.5 h-3.5" /> Add Photo URL
+                          </button>
+                        </div>
+                        <div className="space-y-2">
+                          {artForm.images.map((url, idx) => (
+                            <div key={idx} className="flex items-center gap-2">
+                              <span className="text-stone-400 w-16 shrink-0">
+                                {idx === 0 ? 'Primary' : `Photo ${idx + 1}`}
+                              </span>
+                              <input
+                                type="text"
+                                value={url}
+                                onChange={(e) => {
+                                  const next = [...artForm.images];
+                                  next[idx] = e.target.value;
+                                  setArtForm({ ...artForm, images: next });
+                                }}
+                                placeholder="/gallery/artwork.jpeg or https://..."
+                                className="flex-1 border border-stone-300 bg-white px-3 py-2"
+                              />
+                              {artForm.images.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = artForm.images.filter((_, i) => i !== idx);
+                                    setArtForm({ ...artForm, images: next });
+                                  }}
+                                  className="text-red-700 hover:underline px-2"
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Section 3: Story & Provenance History */}
+                      <div className="space-y-4 border-t border-stone-200 pt-4">
+                        <div>
+                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                            The Story Behind the Work (Leave blank to clear)
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={artForm.story}
+                            onChange={(e) => setArtForm({ ...artForm, story: e.target.value })}
+                            placeholder="Curatorial narrative and inspiration behind the work..."
+                            className="w-full border border-stone-300 bg-white px-3 py-2 leading-relaxed"
+                          />
+                        </div>
+
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <label className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                              Provenance History (Add, Edit, or Remove Entries)
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setArtForm({
+                                  ...artForm,
+                                  provenance: [
+                                    ...artForm.provenance,
+                                    { year: String(new Date().getFullYear()), event: '', holder: '' },
+                                  ],
+                                })
+                              }
+                              className="text-[#1E3A8A] font-medium hover:underline inline-flex items-center gap-1"
+                            >
+                              <Plus className="w-3.5 h-3.5" /> Add Provenance Entry
+                            </button>
+                          </div>
+                          {artForm.provenance.length === 0 ? (
+                            <p className="text-stone-500 italic bg-white border border-stone-200 px-3 py-2">
+                              No provenance entries recorded.
+                            </p>
+                          ) : (
+                            <div className="space-y-2">
+                              {artForm.provenance.map((entry, idx) => (
+                                <div
+                                  key={idx}
+                                  className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-white border border-stone-200 p-2"
+                                >
+                                  <input
+                                    type="text"
+                                    value={entry.year}
+                                    onChange={(e) => {
+                                      const next = [...artForm.provenance];
+                                      next[idx] = { ...entry, year: e.target.value };
+                                      setArtForm({ ...artForm, provenance: next });
+                                    }}
+                                    placeholder="Year"
+                                    className="md:col-span-2 border border-stone-300 px-2.5 py-1.5 tabular-nums"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={entry.event}
+                                    onChange={(e) => {
+                                      const next = [...artForm.provenance];
+                                      next[idx] = { ...entry, event: e.target.value };
+                                      setArtForm({ ...artForm, provenance: next });
+                                    }}
+                                    placeholder="Exhibition / Origin Event"
+                                    className="md:col-span-5 border border-stone-300 px-2.5 py-1.5"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={entry.holder}
+                                    onChange={(e) => {
+                                      const next = [...artForm.provenance];
+                                      next[idx] = { ...entry, holder: e.target.value };
+                                      setArtForm({ ...artForm, provenance: next });
+                                    }}
+                                    placeholder="Collection / Holder"
+                                    className="md:col-span-4 border border-stone-300 px-2.5 py-1.5"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const next = artForm.provenance.filter((_, i) => i !== idx);
+                                      setArtForm({ ...artForm, provenance: next });
+                                    }}
+                                    className="md:col-span-1 text-red-700 hover:underline text-center"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Section 4: Interactive Preview Controls (Matches Bottom-Left Panel) */}
+                      <div className="space-y-3 border-t border-stone-200 pt-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                            Client Preview Controls & Defaults (Room / Pedestal / Frames / Ratios)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setArtForm({
+                                ...artForm,
+                                previewMode: 'auto',
+                                previewImageUrl: '',
+                                previewSettings: {
+                                  defaultWallPreset: 'living_room',
+                                  defaultPedestalPreset: 'pedestal',
+                                  defaultWallWidthCm: 340,
+                                  defaultSurfaceWidthCm: 140,
+                                  defaultFrameTone: 'walnut',
+                                  allowCustomUpload: true,
+                                  allowDimensionControls: true,
+                                  allowFrameSelection: true,
+                                },
+                              })
+                            }
+                            className="inline-flex items-center gap-1 text-stone-600 hover:text-stone-900 border border-stone-300 bg-white px-2.5 py-1"
+                          >
+                            <RotateCcw className="w-3 h-3" /> Reset Preview Settings
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          <div className="md:col-span-2">
+                            <label className="block text-stone-600 mb-1">Preview Environment Mode</label>
+                            <select
+                              value={artForm.previewMode}
+                              onChange={(e) =>
+                                setArtForm({
+                                  ...artForm,
+                                  previewMode: e.target.value as ArtworkPreviewMode,
+                                })
+                              }
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            >
+                              <option value="auto">
+                                Automatic — Follow Category Default ({getCategoryLabel(artForm.category)})
+                              </option>
+                              <option value="room">
+                                Wall Room Preview (Living Room / Bedroom / Museum)
+                              </option>
+                              <option value="pedestal">
+                                Display / Pedestal Preview (Sculptures, Bags, Collectibles)
+                              </option>
+                              <option value="none">
+                                Disabled (Show Gallery Photos & COA Only)
+                              </option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-stone-600 mb-1">Default Frame Finish</label>
+                            <select
+                              value={artForm.previewSettings.defaultFrameTone || 'walnut'}
+                              onChange={(e) =>
+                                setArtForm({
+                                  ...artForm,
+                                  previewSettings: {
+                                    ...artForm.previewSettings,
+                                    defaultFrameTone: e.target.value as 'walnut' | 'oak' | 'none',
+                                  },
+                                })
+                              }
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            >
+                              <option value="walnut">Dark Teak (Walnut)</option>
+                              <option value="oak">Natural Oak</option>
+                              <option value="none">Frameless Canvas</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-stone-600 mb-1">Default Wall Preset</label>
+                            <select
+                              value={artForm.previewSettings.defaultWallPreset || 'living_room'}
+                              onChange={(e) =>
+                                setArtForm({
+                                  ...artForm,
+                                  previewSettings: {
+                                    ...artForm.previewSettings,
+                                    defaultWallPreset: e.target.value as
+                                      | 'living_room'
+                                      | 'bedroom'
+                                      | 'museum',
+                                  },
+                                })
+                              }
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            >
+                              <option value="living_room">Living Room</option>
+                              <option value="bedroom">Bedroom</option>
+                              <option value="museum">Museum</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-stone-600 mb-1">Default Wall Width (cm)</label>
+                            <input
+                              type="number"
+                              min={150}
+                              max={900}
+                              value={artForm.previewSettings.defaultWallWidthCm ?? 340}
+                              onChange={(e) =>
+                                setArtForm({
+                                  ...artForm,
+                                  previewSettings: {
+                                    ...artForm.previewSettings,
+                                    defaultWallWidthCm: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-stone-600 mb-1">Default Pedestal Preset</label>
+                            <select
+                              value={artForm.previewSettings.defaultPedestalPreset || 'pedestal'}
+                              onChange={(e) =>
+                                setArtForm({
+                                  ...artForm,
+                                  previewSettings: {
+                                    ...artForm.previewSettings,
+                                    defaultPedestalPreset: e.target.value as
+                                      | 'pedestal'
+                                      | 'table'
+                                      | 'vitrine',
+                                  },
+                                })
+                              }
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            >
+                              <option value="pedestal">Gallery Pedestal</option>
+                              <option value="table">Collector Table</option>
+                              <option value="vitrine">Museum Vitrine</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-stone-600 mb-1">Default Surface Area Width (cm)</label>
+                            <input
+                              type="number"
+                              min={60}
+                              max={600}
+                              value={artForm.previewSettings.defaultSurfaceWidthCm ?? 140}
+                              onChange={(e) =>
+                                setArtForm({
+                                  ...artForm,
+                                  previewSettings: {
+                                    ...artForm.previewSettings,
+                                    defaultSurfaceWidthCm: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-6 bg-white border border-stone-200 px-3 py-2.5">
+                          <label className="flex items-center gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={artForm.previewSettings.allowCustomUpload !== false}
+                              onChange={(e) =>
+                                setArtForm({
+                                  ...artForm,
+                                  previewSettings: {
+                                    ...artForm.previewSettings,
+                                    allowCustomUpload: e.target.checked,
+                                  },
+                                })
+                              }
+                            />
+                            <span>Allow client custom room/surface photo upload</span>
+                          </label>
+                          <label className="flex items-center gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={artForm.previewSettings.allowDimensionControls !== false}
+                              onChange={(e) =>
+                                setArtForm({
+                                  ...artForm,
+                                  previewSettings: {
+                                    ...artForm.previewSettings,
+                                    allowDimensionControls: e.target.checked,
+                                  },
+                                })
+                              }
+                            />
+                            <span>Show wall/frame dimension controls to clients</span>
+                          </label>
+                          <label className="flex items-center gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={artForm.previewSettings.allowFrameSelection !== false}
+                              onChange={(e) =>
+                                setArtForm({
+                                  ...artForm,
+                                  previewSettings: {
+                                    ...artForm.previewSettings,
+                                    allowFrameSelection: e.target.checked,
+                                  },
+                                })
+                              }
+                            />
+                            <span>Allow client frame finish selection</span>
+                          </label>
+                        </div>
+
+                        <div>
+                          <label className="block text-stone-600 mb-1">
+                            Custom Preview Photo (Optional — Transparent PNG recommended for Sculptures / Bags / Objects)
+                          </label>
+                          <div className="flex flex-wrap items-center gap-3 bg-white border border-stone-300 px-3 py-2.5">
+                            <label className="inline-flex items-center gap-1.5 bg-[#1E3A8A] text-white px-3 py-1.5 text-xs font-medium cursor-pointer hover:bg-blue-900">
+                              <Upload className="w-3.5 h-3.5" />
+                              {previewImgUploading ? 'Uploading...' : 'Upload Transparent PNG / Preview Photo'}
+                              <input
+                                type="file"
+                                accept="image/png,image/webp,image/jpeg"
+                                disabled={previewImgUploading}
+                                onChange={handlePreviewImageUpload}
+                                className="hidden"
+                              />
+                            </label>
+                            {artForm.previewImageUrl ? (
+                              <div className="flex items-center gap-3 text-xs">
+                                <div
+                                  className="w-11 h-11 border border-stone-300 shrink-0 flex items-center justify-center overflow-hidden bg-stone-50"
+                                  style={{
+                                    backgroundImage:
+                                      'linear-gradient(45deg, #e7e5e4 25%, transparent 25%, transparent 75%, #e7e5e4 75%, #e7e5e4), linear-gradient(45deg, #e7e5e4 25%, transparent 25%, transparent 75%, #e7e5e4 75%, #e7e5e4)',
+                                    backgroundSize: '10px 10px',
+                                    backgroundPosition: '0 0, 5px 5px',
+                                  }}
+                                >
+                                  <img
+                                    src={artForm.previewImageUrl}
+                                    alt="Custom preview"
+                                    className="w-full h-full object-contain"
+                                  />
+                                </div>
+                                <span className="text-emerald-800 font-medium">
+                                  Custom preview image active
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setArtForm({
+                                      ...artForm,
+                                      previewImageUrl: '',
+                                    })
+                                  }
+                                  className="text-red-700 hover:underline font-medium"
+                                >
+                                  Remove Preview Photo
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-stone-500">
+                                If left blank, preview uses the main gallery image.
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Section 5: Certificate of Authenticity */}
+                      <div className="space-y-3 border-t border-stone-200 pt-4">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                          Certificate of Authenticity (COA)
+                        </p>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          <div>
+                            <label className="block text-stone-600 mb-1">COA Number</label>
+                            <input
+                              type="text"
+                              value={artForm.certificateNo}
+                              onChange={(e) =>
+                                setArtForm({ ...artForm, certificateNo: e.target.value })
+                              }
+                              placeholder="Auto-generated if empty"
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">Signed By</label>
+                            <input
+                              type="text"
+                              value={artForm.signedBy}
+                              onChange={(e) => setArtForm({ ...artForm, signedBy: e.target.value })}
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">COA Notes</label>
+                            <input
+                              type="text"
+                              value={artForm.coaNotes}
+                              onChange={(e) => setArtForm({ ...artForm, coaNotes: e.target.value })}
+                              className="w-full border border-stone-300 bg-white px-3 py-2"
+                            />
+                          </div>
+                          <div className="md:col-span-3">
+                            <label className="block text-stone-600 mb-1">
+                              COA Certificate Document (PDF or Image — View-Only, Non-Downloadable)
+                            </label>
+                            <div className="flex flex-wrap items-center gap-3 bg-white border border-stone-300 px-3 py-2.5">
+                              <label className="inline-flex items-center gap-1.5 bg-[#1C1917] text-white px-3 py-1.5 text-xs font-medium cursor-pointer hover:bg-stone-800">
+                                <Upload className="w-3.5 h-3.5" />
+                                {coaUploading ? 'Uploading...' : 'Upload PDF / Image COA'}
+                                <input
+                                  type="file"
+                                  accept="application/pdf,image/jpeg,image/png,image/webp"
+                                  disabled={coaUploading}
+                                  onChange={handleCoaFileUpload}
+                                  className="hidden"
+                                />
+                              </label>
+                              {artForm.coaDocumentUrl ? (
+                                <div className="flex items-center gap-3 text-xs">
+                                  <span className="inline-flex items-center gap-1 text-emerald-800 font-medium">
+                                    <FileDocIcon className="w-3.5 h-3.5" />
+                                    {artForm.coaDocumentMimeType === 'application/pdf' ||
+                                    artForm.coaDocumentUrl.toLowerCase().endsWith('.pdf')
+                                      ? 'PDF Certificate Attached'
+                                      : 'Image Certificate Attached'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setArtForm({
+                                        ...artForm,
+                                        coaDocumentUrl: '',
+                                        coaDocumentMimeType: '',
+                                      })
+                                    }
+                                    className="text-red-700 hover:underline font-medium"
+                                  >
+                                    Remove File
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-stone-500">
+                                  No PDF/image uploaded (falls back to digital COA card).
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-stone-200">
+                        <label className="flex items-center gap-2 font-medium text-stone-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={artForm.featured}
+                            onChange={(e) => setArtForm({ ...artForm, featured: e.target.checked })}
+                          />
+                          Mark as Featured Work (Homepage & Catalog Highlight)
+                        </label>
+                        <button
+                          type="submit"
+                          className="bg-[#1C1917] text-white px-6 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] transition-colors"
+                        >
+                          {editingArtId ? 'Save Changes' : 'Save Artwork'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  <div className="overflow-x-auto border border-stone-200">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#FBF9F5] border-b border-stone-200 text-stone-500 uppercase">
+                        <tr>
+                          <th className="py-3 px-4 font-medium">Artwork</th>
+                          <th className="py-3 px-4 font-medium">Category</th>
+                          <th className="py-3 px-4 font-medium">COA No.</th>
+                          <th className="py-3 px-4 font-medium text-right">Price</th>
+                          <th className="py-3 px-4 font-medium">Lifecycle Status</th>
+                          <th className="py-3 px-4 font-medium text-center">Featured</th>
+                          <th className="py-3 px-4 font-medium text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-200">
+                        {visibleArtworks.map((art) => (
+                          <tr key={art.id} className="hover:bg-stone-50">
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-3">
+                                <div className="w-11 h-11 shrink-0 bg-stone-100 overflow-hidden">
+                                  <ArtworkImage src={art.images[0]} alt={art.title} />
+                                </div>
+                                <div>
+                                  <div className="font-medium text-stone-900">{art.title}</div>
+                                  <div className="text-[11px] text-stone-500 tabular-nums">
+                                    {art.accessionNumber} · {art.dimensions.label} ·{' '}
+                                    {resolveArtworkPreviewMode(art, overview.settings) === 'pedestal'
+                                      ? 'Pedestal Display'
+                                      : resolveArtworkPreviewMode(art, overview.settings) === 'none'
+                                        ? 'Photos Only'
+                                        : 'Room Wall'}
+                                    {art.previewImageUrl ? ' · Custom Preview Photo' : ''}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-stone-700">
+                              {getCategoryLabel(art.category)}
+                            </td>
+                            <td className="py-3 px-4 text-stone-700 tabular-nums">
+                              <div>{art.coa.certificateNo}</div>
+                              {art.coa.documentUrl && (
+                                <div className="text-[11px] text-emerald-700 mt-0.5">
+                                  {art.coa.documentMimeType === 'application/pdf' ||
+                                  art.coa.documentUrl.toLowerCase().endsWith('.pdf')
+                                    ? 'COA PDF Attached'
+                                    : 'COA Image Attached'}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right tabular-nums font-medium text-stone-900 whitespace-nowrap">
+                              {formatIdr(art.priceIdr)}
+                            </td>
+                            <td className="py-3 px-4">
+                              <select
+                                aria-label={`Status ${art.title}`}
+                                value={art.status}
+                                onChange={async (e) => {
+                                  await api.adminChangeArtworkStatus(art.id, e.target.value);
+                                  notifyAction(
+                                    `Status of "${art.title}" changed to ${e.target.value}.`
+                                  );
+                                }}
+                                className="border border-stone-300 bg-white px-2 py-1 text-xs"
+                              >
+                                {Object.entries(ARTWORK_STATUS_LABEL).map(([k, lbl]) => (
+                                  <option key={k} value={k}>
+                                    {lbl}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              <button
+                                type="button"
+                                aria-label={`Toggle featured ${art.title}`}
+                                onClick={async () => {
+                                  const res = await api.adminToggleArtworkFeatured(art.id);
+                                  notifyAction(
+                                    res.artwork.featured
+                                      ? `"${art.title}" marked as Featured Work.`
+                                      : `"${art.title}" removed from Featured Works.`
+                                  );
+                                }}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 border text-[11px] font-medium transition-colors ${
+                                  art.featured
+                                    ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                    : 'border-stone-200 bg-white text-stone-500 hover:text-stone-900'
+                                }`}
+                              >
+                                <Star
+                                  className={`w-3.5 h-3.5 ${
+                                    art.featured ? 'fill-amber-500 text-amber-500' : ''
+                                  }`}
+                                />
+                                {art.featured ? 'Featured' : 'Set'}
+                              </button>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditArtwork(art)}
+                                  className="text-[#1E3A8A] font-medium hover:underline"
+                                >
+                                  Edit
+                                </button>
+                                {confirmDeleteArtworkId === art.id ? (
+                                  <span className="inline-flex items-center gap-1.5 pl-2 border-l border-stone-300">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteArtwork(art)}
+                                      className="text-red-700 font-semibold hover:underline"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteArtworkId(null)}
+                                      className="text-stone-500 hover:text-stone-900"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteArtworkId(art.id)}
+                                    className="text-red-700 hover:underline inline-flex items-center gap-1"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    Delete
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* TAB 2: AUCTION CONTROL */}
+          {activeTab === 'auctions' && overview && (
+            <div className="space-y-6">
+              <form
+                onSubmit={handleCreateAuction}
+                className="bg-white border border-stone-200 p-6 space-y-4 text-xs"
+              >
+                <div className="border-b border-stone-200 pb-3">
+                  <h2 className="font-serif-display uppercase text-2xl font-semibold text-stone-900">
+                    Schedule & Open New Auction Session
+                  </h2>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-stone-600 mb-1">Select Artwork</label>
+                    <select
+                      value={auctionForm.artworkId}
+                      onChange={(e) => {
+                        const chosen = overview.artworks.find((a) => a.id === e.target.value);
+                        setAuctionForm({
+                          ...auctionForm,
+                          artworkId: e.target.value,
+                          title: chosen ? `Auction — ${chosen.title}` : auctionForm.title,
+                          openingBid: chosen ? Math.round(chosen.priceIdr * 0.6) : auctionForm.openingBid,
+                          buyItNowPrice: chosen ? chosen.priceIdr : auctionForm.buyItNowPrice,
+                        });
+                      }}
+                      className="w-full border border-stone-300 bg-white px-3 py-2"
+                    >
+                      {overview.artworks.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.title} ({a.accessionNumber})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Auction Session Title</label>
+                    <input
+                      type="text"
+                      required
+                      value={auctionForm.title}
+                      onChange={(e) => setAuctionForm({ ...auctionForm, title: e.target.value })}
+                      className="w-full border border-stone-300 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Duration (Minutes)</label>
+                    <input
+                      type="number"
+                      min={2}
+                      value={auctionForm.durationMinutes}
+                      onChange={(e) =>
+                        setAuctionForm({ ...auctionForm, durationMinutes: Number(e.target.value) })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Opening Bid (IDR)</label>
+                    <input
+                      type="number"
+                      value={auctionForm.openingBid}
+                      onChange={(e) =>
+                        setAuctionForm({ ...auctionForm, openingBid: Number(e.target.value) })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Bid Increment (IDR)</label>
+                    <input
+                      type="number"
+                      value={auctionForm.bidIncrement}
+                      onChange={(e) =>
+                        setAuctionForm({ ...auctionForm, bidIncrement: Number(e.target.value) })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Secret Reserve Price (IDR)</label>
+                    <input
+                      type="number"
+                      value={auctionForm.reservePrice}
+                      onChange={(e) =>
+                        setAuctionForm({ ...auctionForm, reservePrice: Number(e.target.value) })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Anti-Sniping Window (Seconds)</label>
+                    <input
+                      type="number"
+                      value={auctionForm.antiSnipeWindowSec}
+                      onChange={(e) =>
+                        setAuctionForm({
+                          ...auctionForm,
+                          antiSnipeWindowSec: Number(e.target.value),
+                        })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Anti-Sniping Extension (Seconds)</label>
+                    <input
+                      type="number"
+                      value={auctionForm.antiSnipeExtendSec}
+                      onChange={(e) =>
+                        setAuctionForm({
+                          ...auctionForm,
+                          antiSnipeExtendSec: Number(e.target.value),
+                        })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Bid Bond Deposit (IDR)</label>
+                    <input
+                      type="number"
+                      disabled={!auctionForm.requireDeposit}
+                      value={auctionForm.depositAmount}
+                      onChange={(e) =>
+                        setAuctionForm({ ...auctionForm, depositAmount: Number(e.target.value) })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2 tabular-nums disabled:bg-stone-100"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-6 pt-2">
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={auctionForm.requireDeposit}
+                      onChange={(e) =>
+                        setAuctionForm({ ...auctionForm, requireDeposit: e.target.checked })
+                      }
+                    />
+                    Require Security Deposit (Bid Bond)
+                  </label>
+
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={auctionForm.buyItNowEnabled}
+                      onChange={(e) =>
+                        setAuctionForm({ ...auctionForm, buyItNowEnabled: e.target.checked })
+                      }
+                    />
+                    Enable Buy It Now:
+                    <input
+                      type="number"
+                      disabled={!auctionForm.buyItNowEnabled}
+                      value={auctionForm.buyItNowPrice}
+                      onChange={(e) =>
+                        setAuctionForm({ ...auctionForm, buyItNowPrice: Number(e.target.value) })
+                      }
+                      className="border border-stone-300 px-2 py-1 tabular-nums w-32"
+                    />
+                  </label>
+
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={auctionForm.startNow}
+                      onChange={(e) =>
+                        setAuctionForm({ ...auctionForm, startNow: e.target.checked })
+                      }
+                    />
+                    Open Auction Immediately
+                  </label>
+
+                  <button
+                    type="submit"
+                    className="ml-auto bg-[#1E3A8A] text-white px-5 py-2.5 text-xs font-semibold uppercase tracking-wider"
+                  >
+                    Publish Auction Session
+                  </button>
+                </div>
+              </form>
+
+              <div className="bg-white border border-stone-200 p-6 space-y-4">
+                <h3 className="font-serif-display uppercase text-xl font-semibold text-stone-900">
+                  Monitor & Moderate Auctions
+                </h3>
+                <div className="overflow-x-auto border border-stone-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#FBF9F5] border-b border-stone-200 text-stone-500 uppercase">
+                      <tr>
+                        <th className="py-3 px-4 font-medium">Session</th>
+                        <th className="py-3 px-4 font-medium">Status</th>
+                        <th className="py-3 px-4 font-medium text-right">Current Bid</th>
+                        <th className="py-3 px-4 font-medium text-right">Reserve</th>
+                        <th className="py-3 px-4 font-medium">Ends At</th>
+                        <th className="py-3 px-4 font-medium text-right">Moderation</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-200">
+                      {overview.auctions.map((auc) => (
+                        <tr key={auc.id} className="hover:bg-stone-50">
+                          <td className="py-3 px-4">
+                            <div className="font-medium text-stone-900">{auc.title}</div>
+                            <div className="text-[11px] text-stone-500">
+                              {auc.bidCount} bids · Extensions: {auc.extensionsCount}×
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 font-medium">
+                            {AUCTION_STATUS_LABEL[auc.status] || auc.status}
+                          </td>
+                          <td className="py-3 px-4 text-right tabular-nums font-semibold">
+                            {formatIdr(auc.bidCount > 0 ? auc.currentBid : auc.openingBid)}
+                          </td>
+                          <td className="py-3 px-4 text-right tabular-nums text-stone-600">
+                            {formatIdr(auc.reservePrice)}
+                          </td>
+                          <td className="py-3 px-4 tabular-nums text-stone-600">
+                            {formatDateTime(auc.endTime)}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="inline-flex flex-wrap justify-end gap-1.5">
+                              {auc.status === 'scheduled' && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.adminAuctionAction(auc.id, 'start');
+                                    notifyAction(`Auction "${auc.title}" started.`);
+                                  }}
+                                  className="px-2 py-1 border border-stone-300 hover:bg-stone-100"
+                                >
+                                  Start
+                                </button>
+                              )}
+                              {auc.status === 'active' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await api.adminAuctionAction(auc.id, 'pause');
+                                      notifyAction(`Auction "${auc.title}" paused.`);
+                                    }}
+                                    className="px-2 py-1 border border-stone-300 hover:bg-stone-100"
+                                  >
+                                    Pause
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await api.adminAuctionAction(auc.id, 'extend_time', 300);
+                                      notifyAction(`Added +5 minutes to "${auc.title}".`);
+                                    }}
+                                    className="px-2 py-1 border border-stone-300 hover:bg-stone-100"
+                                  >
+                                    +5m
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await api.adminAuctionAction(auc.id, 'close');
+                                      notifyAction(`Auction "${auc.title}" closed & settled.`);
+                                    }}
+                                    className="px-2 py-1 bg-[#1E3A8A] text-white"
+                                  >
+                                    Close & Settle
+                                  </button>
+                                </>
+                              )}
+                              {auc.status === 'paused' && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.adminAuctionAction(auc.id, 'resume');
+                                    notifyAction(`Auction "${auc.title}" resumed.`);
+                                  }}
+                                  className="px-2 py-1 bg-emerald-700 text-white"
+                                >
+                                  Resume
+                                </button>
+                              )}
+                              {(auc.status === 'active' || auc.status === 'scheduled' || auc.status === 'paused') && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.adminAuctionAction(auc.id, 'cancel');
+                                    notifyAction(`Auction "${auc.title}" cancelled & deposits refunded.`);
+                                  }}
+                                  className="px-2 py-1 border border-red-300 text-red-700 hover:bg-red-50"
+                                >
+                                  Cancel
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: EDITORIAL & SEO */}
+          {activeTab === 'editorial' && editorialDraft && (
+            <form
+              onSubmit={handleSaveEditorial}
+              className="bg-white border border-stone-200 p-6 space-y-5 text-xs"
+            >
+              <div className="border-b border-stone-200 pb-3">
+                <h2 className="font-serif-display uppercase text-2xl font-semibold text-stone-900">
+                  Editorial Content, Banner & SEO Settings
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-stone-600 mb-1">Homepage Hero Title</label>
+                  <input
+                    type="text"
+                    value={editorialDraft.heroTitle}
+                    onChange={(e) =>
+                      setEditorialDraft({ ...editorialDraft, heroTitle: e.target.value })
+                    }
+                    className="w-full border border-stone-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block text-stone-600 mb-1">Banner Image URL</label>
+                  <input
+                    type="text"
+                    value={editorialDraft.heroBannerImage}
+                    onChange={(e) =>
+                      setEditorialDraft({ ...editorialDraft, heroBannerImage: e.target.value })
+                    }
+                    className="w-full border border-stone-300 px-3 py-2"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-stone-600 mb-1">Hero Subtitle</label>
+                <textarea
+                  rows={2}
+                  value={editorialDraft.heroSubtitle}
+                  onChange={(e) =>
+                    setEditorialDraft({ ...editorialDraft, heroSubtitle: e.target.value })
+                  }
+                  className="w-full border border-stone-300 px-3 py-2"
+                />
+              </div>
+
+              <div>
+                <label className="block text-stone-600 mb-1">Curatorial Note</label>
+                <textarea
+                  rows={3}
+                  value={editorialDraft.curatorialNote}
+                  onChange={(e) =>
+                    setEditorialDraft({ ...editorialDraft, curatorialNote: e.target.value })
+                  }
+                  className="w-full border border-stone-300 px-3 py-2"
+                />
+              </div>
+
+              <div>
+                <label className="block text-stone-600 mb-1">Artist Biography</label>
+                <textarea
+                  rows={3}
+                  value={editorialDraft.artistBio}
+                  onChange={(e) =>
+                    setEditorialDraft({ ...editorialDraft, artistBio: e.target.value })
+                  }
+                  className="w-full border border-stone-300 px-3 py-2"
+                />
+              </div>
+
+              <div>
+                <label className="block text-stone-600 mb-1">
+                  Auction Rules (1 rule per line)
+                </label>
+                <textarea
+                  rows={5}
+                  value={rulesText}
+                  onChange={(e) => setRulesText(e.target.value)}
+                  className="w-full border border-stone-300 px-3 py-2 leading-relaxed"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-stone-200">
+                <div>
+                  <label className="block text-stone-600 mb-1">Meta SEO Title</label>
+                  <input
+                    type="text"
+                    value={editorialDraft.seoTitle}
+                    onChange={(e) =>
+                      setEditorialDraft({ ...editorialDraft, seoTitle: e.target.value })
+                    }
+                    className="w-full border border-stone-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block text-stone-600 mb-1">Meta SEO Description</label>
+                  <input
+                    type="text"
+                    value={editorialDraft.seoDescription}
+                    onChange={(e) =>
+                      setEditorialDraft({ ...editorialDraft, seoDescription: e.target.value })
+                    }
+                    className="w-full border border-stone-300 px-3 py-2"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="bg-[#1C1917] text-white px-6 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A]"
+                >
+                  Save Editorial Content
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* TAB 4: ORDERS & DEPOSITS */}
+          {activeTab === 'orders' && overview && (
+            <div className="space-y-8">
+              <section className="bg-white border border-stone-200 p-6 space-y-4">
+                <div className="flex items-center justify-between border-b border-stone-200 pb-3">
+                  <h2 className="font-serif-display uppercase text-2xl font-semibold text-stone-900">
+                    Orders, Wooden Crating & Shipping
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="no-print inline-flex items-center gap-1.5 border border-stone-300 px-3 py-1.5 text-xs font-medium hover:bg-stone-50"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print Summary
+                  </button>
+                </div>
+
+                {overview.orders.length === 0 ? (
+                  <p className="text-xs text-stone-500">No orders recorded yet.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {overview.orders.map((ord) => (
+                      <div key={ord.id} className="border border-stone-200 p-4 text-xs space-y-3">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <p className="text-stone-500 tabular-nums">
+                              {ord.orderCode} · {ord.type === 'auction_win' ? 'Auction Winner' : 'Direct Purchase'}
+                            </p>
+                            <p className="font-semibold text-sm text-stone-900 mt-0.5">
+                              {ord.artworkTitle} — {ord.buyerName} ({ord.buyerEmail})
+                            </p>
+                            <p className="text-stone-600 mt-0.5">
+                              {ord.shippingMethod === 'self_pickup'
+                                ? `Self-Pickup (${ord.shippingDetails.pickupDate || 'Flexible schedule'})`
+                                : `Freight ${ord.shippingDetails.destinationCity} (${ord.shippingDetails.chargeableWeightKg} kg${ord.shippingDetails.woodenCrateSelected ? ' + Wooden Crate' : ''})`}
+                            </p>
+                          </div>
+                          <div className="text-right tabular-nums">
+                            <p className="text-base font-semibold text-stone-900">
+                              {formatIdr(ord.totalAmount)}
+                            </p>
+                            <p className="text-[11px] text-stone-500">{ord.paymentGatewayRef}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-stone-100">
+                          <select
+                            aria-label="Payment status"
+                            value={ord.paymentStatus}
+                            onChange={async (e) => {
+                              await api.adminUpdateOrder(ord.id, {
+                                paymentStatus: e.target.value as Order['paymentStatus'],
+                              });
+                              notifyAction(`Payment status for ${ord.orderCode} updated.`);
+                            }}
+                            className="border border-stone-300 px-2.5 py-1.5 bg-white"
+                          >
+                            <option value="pending">Payment: Pending</option>
+                            <option value="paid">Payment: Paid</option>
+                            <option value="failed">Payment: Failed</option>
+                            <option value="refunded">Payment: Refunded</option>
+                          </select>
+
+                          <select
+                            aria-label="Fulfillment status"
+                            value={ord.fulfillmentStatus}
+                            onChange={async (e) => {
+                              await api.adminUpdateOrder(ord.id, {
+                                fulfillmentStatus: e.target.value as Order['fulfillmentStatus'],
+                              });
+                              notifyAction(`Fulfillment status for ${ord.orderCode} updated.`);
+                            }}
+                            className="border border-stone-300 px-2.5 py-1.5 bg-white"
+                          >
+                            <option value="awaiting_payment">Awaiting Payment</option>
+                            <option value="crating">Wooden Crating</option>
+                            <option value="ready_for_pickup">Ready for Self-Pickup</option>
+                            <option value="shipped">In Transit</option>
+                            <option value="completed">Delivered / Completed</option>
+                          </select>
+
+                          <div className="flex items-center gap-1.5 ml-auto">
+                            <input
+                              type="text"
+                              placeholder="Freight Tracking No."
+                              value={trackingInputs[ord.id] ?? ord.trackingNumber ?? ''}
+                              onChange={(e) =>
+                                setTrackingInputs({ ...trackingInputs, [ord.id]: e.target.value })
+                              }
+                              className="border border-stone-300 px-2.5 py-1.5 w-40"
+                            />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.adminUpdateOrder(ord.id, {
+                                  trackingNumber: trackingInputs[ord.id] ?? ord.trackingNumber ?? '',
+                                });
+                                notifyAction(`Tracking number for ${ord.orderCode} saved.`);
+                              }}
+                              className="bg-[#1C1917] text-white px-3 py-1.5 font-medium"
+                            >
+                              Save Tracking
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="bg-white border border-stone-200 p-6 space-y-4">
+                <h2 className="font-serif-display uppercase text-2xl font-semibold text-stone-900 border-b border-stone-200 pb-3">
+                  Bid Bond Deposit Management
+                </h2>
+                {overview.deposits.length === 0 ? (
+                  <p className="text-xs text-stone-500">No deposits recorded yet.</p>
+                ) : (
+                  <div className="overflow-x-auto border border-stone-200">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#FBF9F5] border-b border-stone-200 text-stone-500 uppercase">
+                        <tr>
+                          <th className="py-3 px-4 font-medium">Reference</th>
+                          <th className="py-3 px-4 font-medium">Collector</th>
+                          <th className="py-3 px-4 font-medium">Artwork</th>
+                          <th className="py-3 px-4 font-medium text-right">Amount</th>
+                          <th className="py-3 px-4 font-medium">Status</th>
+                          <th className="py-3 px-4 font-medium text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-200">
+                        {overview.deposits.map((dep) => (
+                          <tr key={dep.id}>
+                            <td className="py-3 px-4 tabular-nums">{dep.paymentRef}</td>
+                            <td className="py-3 px-4">
+                              {dep.userName} ({dep.userEmail})
+                            </td>
+                            <td className="py-3 px-4">{dep.artworkTitle}</td>
+                            <td className="py-3 px-4 text-right tabular-nums font-semibold">
+                              {formatIdr(dep.amount)}
+                            </td>
+                            <td className="py-3 px-4 uppercase font-medium">{dep.status}</td>
+                            <td className="py-3 px-4 text-right space-x-2">
+                              {dep.status === 'held' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await api.adminDepositAction(dep.id, 'refund');
+                                      notifyAction(`Deposit ${dep.paymentRef} refunded.`);
+                                    }}
+                                    className="text-emerald-700 hover:underline font-medium"
+                                  >
+                                    Refund
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await api.adminDepositAction(dep.id, 'forfeit');
+                                      notifyAction(`Deposit ${dep.paymentRef} forfeited.`);
+                                    }}
+                                    className="text-red-700 hover:underline font-medium"
+                                  >
+                                    Forfeit
+                                  </button>
+                                </>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* TAB 5: SETTINGS, STAFF & AUDIT LOG */}
+          {activeTab === 'settings' && overview && settingsDraft && (
+            <div className="space-y-8">
+              <form
+                onSubmit={handleSaveSettings}
+                className="bg-white border border-stone-200 p-6 space-y-5 text-xs"
+              >
+                <h2 className="font-serif-display uppercase text-2xl font-semibold text-stone-900 border-b border-stone-200 pb-3">
+                  Logistics, Preview Modes, Insurance & Payment Settings
+                </h2>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-stone-600 mb-1">Volumetric Divisor (cm³/kg)</label>
+                    <input
+                      type="number"
+                      value={settingsDraft.volumetricDivisor}
+                      onChange={(e) =>
+                        setSettingsDraft({
+                          ...settingsDraft,
+                          volumetricDivisor: Number(e.target.value),
+                        })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Base Freight Rate / kg (IDR)</label>
+                    <input
+                      type="number"
+                      value={settingsDraft.ratePerKgIdr}
+                      onChange={(e) =>
+                        setSettingsDraft({ ...settingsDraft, ratePerKgIdr: Number(e.target.value) })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Insurance Rate (%)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={settingsDraft.insuranceRatePercent}
+                      onChange={(e) =>
+                        setSettingsDraft({
+                          ...settingsDraft,
+                          insuranceRatePercent: Number(e.target.value),
+                        })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Wooden Crate Base Fee (IDR)</label>
+                    <input
+                      type="number"
+                      value={settingsDraft.woodenCrateBaseIdr}
+                      onChange={(e) =>
+                        setSettingsDraft({
+                          ...settingsDraft,
+                          woodenCrateBaseIdr: Number(e.target.value),
+                        })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Wooden Crate per m² (IDR)</label>
+                    <input
+                      type="number"
+                      value={settingsDraft.woodenCratePerM2Idr}
+                      onChange={(e) =>
+                        setSettingsDraft({
+                          ...settingsDraft,
+                          woodenCratePerM2Idr: Number(e.target.value),
+                        })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Studio Self-Pickup Address</label>
+                    <input
+                      type="text"
+                      value={settingsDraft.pickupAddress}
+                      onChange={(e) =>
+                        setSettingsDraft({ ...settingsDraft, pickupAddress: e.target.value })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3 pt-4 border-t border-stone-200">
+                  <div>
+                    <p className="font-semibold text-stone-900 uppercase">
+                      Default Preview Mode per Category
+                    </p>
+                    <p className="text-[11px] text-stone-500 mt-0.5">
+                      Choose the default client preview layout for each category (e.g. room wall preview for paintings, pedestal display for sculptures, bags, and collectibles).
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {getGalleryCategories(settingsDraft).map((cat) => {
+                      const currentMode = cat.defaultPreviewMode || 'room';
+                      return (
+                        <div
+                          key={cat.id}
+                          className="flex items-center justify-between gap-3 border border-stone-200 bg-[#FBF9F5] px-3 py-2.5"
+                        >
+                          <span className="font-medium text-stone-800">{cat.name}</span>
+                          <select
+                            aria-label={`Preview mode ${cat.name}`}
+                            value={currentMode}
+                            onChange={(e) => {
+                              const nextMode = e.target.value as ResolvedPreviewMode;
+                              const nextCategories = getGalleryCategories(settingsDraft).map((c) =>
+                                c.id === cat.id ? { ...c, defaultPreviewMode: nextMode } : c
+                              );
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                categories: nextCategories,
+                                categoryPreviewModes: Object.fromEntries(
+                                  nextCategories.map((c) => [c.name, c.defaultPreviewMode])
+                                ),
+                              });
+                            }}
+                            className="border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                          >
+                            <option value="room">Wall Room Preview</option>
+                            <option value="pedestal">Display / Pedestal Preview</option>
+                            <option value="none">Photos & COA Only</option>
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-4 border-t border-stone-200">
+                  <p className="font-semibold text-stone-800 uppercase">Active Payment Methods</p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {settingsDraft.paymentMethods.map((pm, idx) => (
+                      <label
+                        key={pm.id}
+                        className="flex items-center gap-2.5 border border-stone-200 p-3 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={pm.enabled}
+                          onChange={(e) => {
+                            const updated = [...settingsDraft.paymentMethods];
+                            updated[idx] = { ...pm, enabled: e.target.checked };
+                            setSettingsDraft({ ...settingsDraft, paymentMethods: updated });
+                          }}
+                        />
+                        <span>{pm.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="bg-[#1C1917] text-white px-6 py-2.5 text-xs font-semibold uppercase tracking-wider"
+                  >
+                    Save System Configuration
+                  </button>
+                </div>
+              </form>
+
+              {/* Staff Accounts (Owner Only) */}
+              {adminUser.role === 'owner' && (
+                <section className="bg-white border border-stone-200 p-6 space-y-5 text-xs">
+                  <div className="flex items-center gap-2 border-b border-stone-200 pb-3">
+                    <Shield className="w-4 h-4 text-[#1E3A8A]" />
+                    <h3 className="font-serif-display uppercase text-xl font-semibold text-stone-900">
+                      Staff Accounts & Scoped Permissions
+                    </h3>
+                  </div>
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      try {
+                        await api.adminCreateStaff(staffForm);
+                        setStaffForm({
+                          name: '',
+                          email: '',
+                          password: '',
+                          permissions: ['catalog', 'orders'],
+                        });
+                        notifyAction('Staff account added.');
+                      } catch (err) {
+                        setCmsError(err instanceof Error ? err.message : 'Failed to create staff account.');
+                      }
+                    }}
+                    className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end bg-[#FBF9F5] border border-stone-200 p-4"
+                  >
+                    <div>
+                      <label className="block text-stone-600 mb-1">Staff Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={staffForm.name}
+                        onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })}
+                        className="w-full border border-stone-300 bg-white px-2.5 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-stone-600 mb-1">Staff Email</label>
+                      <input
+                        type="email"
+                        required
+                        value={staffForm.email}
+                        onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
+                        className="w-full border border-stone-300 bg-white px-2.5 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-stone-600 mb-1">Password</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={staffForm.password}
+                        onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+                        className="w-full border border-stone-300 bg-white px-2.5 py-2"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="bg-[#1E3A8A] text-white px-4 py-2 font-semibold uppercase tracking-wider"
+                    >
+                      Add Staff
+                    </button>
+                    <div className="md:col-span-4 flex flex-wrap gap-4 pt-1">
+                      {(['catalog', 'auctions', 'editorial', 'orders', 'settings'] as const).map(
+                        (perm) => (
+                          <label key={perm} className="flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={staffForm.permissions.includes(perm)}
+                              onChange={(e) => {
+                                const next = e.target.checked
+                                  ? [...staffForm.permissions, perm]
+                                  : staffForm.permissions.filter((p) => p !== perm);
+                                setStaffForm({ ...staffForm, permissions: next });
+                              }}
+                            />
+                            <span className="capitalize">{perm}</span>
+                          </label>
+                        )
+                      )}
+                    </div>
+                  </form>
+
+                  <div className="divide-y divide-stone-200 border border-stone-200">
+                    {overview.staffAccounts.map((acc) => (
+                      <div key={acc.id} className="p-3 flex items-center justify-between gap-4">
+                        <div>
+                          <span className="font-semibold text-stone-900">{acc.name}</span> ·{' '}
+                          <span className="text-stone-600">{acc.email}</span>
+                          <span className="ml-2 uppercase text-[10px] font-semibold text-[#1E3A8A]">
+                            [{acc.role}]
+                          </span>
+                          <p className="text-[11px] text-stone-500 mt-0.5">
+                            Permissions: {acc.permissions.join(', ')}
+                          </p>
+                        </div>
+                        {acc.role === 'staff' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.adminDeleteStaff(acc.id);
+                              notifyAction(`Staff access for ${acc.email} revoked.`);
+                            }}
+                            className="text-red-700 hover:text-red-900 p-1"
+                            aria-label={`Delete ${acc.name}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Audit Log */}
+              <section className="bg-white border border-stone-200 p-6 space-y-4">
+                <h3 className="font-serif-display uppercase text-xl font-semibold text-stone-900 border-b border-stone-200 pb-3">
+                  System & Security Audit Log
+                </h3>
+                <div className="overflow-x-auto max-h-96 overflow-y-auto border border-stone-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#FBF9F5] border-b border-stone-200 text-stone-500 uppercase sticky top-0">
+                      <tr>
+                        <th className="py-2.5 px-3 font-medium">Timestamp</th>
+                        <th className="py-2.5 px-3 font-medium">Actor</th>
+                        <th className="py-2.5 px-3 font-medium">Action</th>
+                        <th className="py-2.5 px-3 font-medium">Details</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-200">
+                      {overview.auditLogs.map((log) => (
+                        <tr key={log.id}>
+                          <td className="py-2.5 px-3 tabular-nums text-stone-500 whitespace-nowrap">
+                            {formatDateTime(log.createdAt)}
+                          </td>
+                          <td className="py-2.5 px-3 font-medium text-stone-900 whitespace-nowrap">
+                            {log.actorName} ({log.actorRole})
+                          </td>
+                          <td className="py-2.5 px-3 font-medium text-[#1E3A8A] whitespace-nowrap">
+                            {log.action}
+                          </td>
+                          <td className="py-2.5 px-3 text-stone-700">{log.details}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+};
