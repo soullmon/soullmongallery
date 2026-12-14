@@ -18,13 +18,14 @@ import { LiveAuctionsView } from './components/LiveAuctionsView';
 import { StudioView } from './components/StudioView';
 import { CollectorsView } from './components/CollectorsView';
 import { BuyerPortalView } from './components/BuyerPortalView';
+import { Museum3DView } from './components/Museum3DView';
 import { CmsView } from './components/CmsView';
 import { ArtworkDetailModal } from './components/ArtworkDetailModal';
 import { CheckoutModal } from './components/CheckoutModal';
 import { BuyerAuthModal } from './components/BuyerAuthModal';
 import { CartDrawerModal } from './components/CartDrawerModal';
 
-type ActiveRoute = 'catalog' | 'auctions' | 'archive' | 'collectors' | 'portal' | 'cms';
+type ActiveRoute = 'catalog' | 'auctions' | 'archive' | 'collectors' | 'museum' | 'portal' | 'cms';
 
 function detectInitialRoute(): ActiveRoute {
   if (typeof window === 'undefined') return 'catalog';
@@ -318,8 +319,8 @@ export const App: React.FC = () => {
             Soullmon Gallery
           </button>
 
-          {/* Zone 2: 5 concise single-line text nav links */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-stone-600">
+          {/* Zone 2: Concise single-line text nav links */}
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-stone-600">
             <button
               type="button"
               onClick={() => navigate('catalog')}
@@ -355,6 +356,15 @@ export const App: React.FC = () => {
               }`}
             >
               Collectors
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('museum')}
+              className={`whitespace-nowrap shrink-0 hover:text-stone-900 transition-colors ${
+                route === 'museum' ? 'text-stone-900 underline underline-offset-8' : ''
+              }`}
+            >
+              3D Museum
             </button>
             <button
               type="button"
@@ -431,6 +441,7 @@ export const App: React.FC = () => {
               { id: 'auctions' as const, label: 'Live Auctions' },
               { id: 'archive' as const, label: 'Archive' },
               { id: 'collectors' as const, label: 'Collectors' },
+              { id: 'museum' as const, label: '3D Museum' },
               {
                 id: 'portal' as const,
                 label: `Orders & COA${unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}`,
@@ -519,6 +530,7 @@ export const App: React.FC = () => {
                 onAddToCart={handleAddToCart}
                 onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
                 onJumpToLiveAuctions={() => navigate('auctions')}
+                onExploreMuseum={() => navigate('museum')}
               />
             )}
 
@@ -547,6 +559,16 @@ export const App: React.FC = () => {
                 collectors={bootstrap.collectors || []}
                 artworks={bootstrap.artworks}
                 onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
+              />
+            )}
+
+            {route === 'museum' && (
+              <Museum3DView
+                artworks={bootstrap.artworks}
+                auctions={bootstrap.auctions}
+                settings={bootstrap.settings}
+                onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
+                onBackToCatalog={() => navigate('catalog')}
               />
             )}
 
@@ -586,20 +608,22 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {/* Clean Minimal Footer */}
-      <footer className="no-print border-t border-stone-200 bg-white mt-auto">
-        <div className="max-w-[1380px] mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500">
-          <span>© 2026 SOULLMON GALLERY · SOUTH JAKARTA</span>
-          <div className="flex items-center gap-6">
-            <button type="button" onClick={() => navigate('auctions')} className="hover:text-stone-900">
-              Auction Rules
-            </button>
-            <button type="button" onClick={() => navigate('portal')} className="hover:text-stone-900">
-              Verify COA
-            </button>
+      {/* Clean Minimal Footer (hidden inside immersive 3D museum room) */}
+      {route !== 'museum' && (
+        <footer className="no-print border-t border-stone-200 bg-white mt-auto">
+          <div className="max-w-[1380px] mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500">
+            <span>© 2026 SOULLMON GALLERY · SOUTH JAKARTA</span>
+            <div className="flex items-center gap-6">
+              <button type="button" onClick={() => navigate('auctions')} className="hover:text-stone-900">
+                Auction Rules
+              </button>
+              <button type="button" onClick={() => navigate('portal')} className="hover:text-stone-900">
+                Verify COA
+              </button>
+            </div>
           </div>
-        </div>
-      </footer>
+        </footer>
+      )}
 
       {/* Modals */}
       <ArtworkDetailModal

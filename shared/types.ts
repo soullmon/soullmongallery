@@ -28,6 +28,10 @@ export interface ArtworkPreviewSettings {
   allowCustomUpload?: boolean;
   allowDimensionControls?: boolean;
   allowFrameSelection?: boolean;
+  museumSizeMode?: 'auto_image' | 'physical' | 'custom';
+  museumScale?: number;
+  museumWidthCm?: number;
+  museumHeightCm?: number;
 }
 
 export interface ProvenanceEntry {

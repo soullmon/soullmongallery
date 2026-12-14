@@ -110,6 +110,10 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
       allowCustomUpload: true,
       allowDimensionControls: true,
       allowFrameSelection: true,
+      museumSizeMode: 'auto_image',
+      museumScale: 1,
+      museumWidthCm: 120,
+      museumHeightCm: 120,
     } as ArtworkPreviewSettings,
     featured: false,
   });
@@ -293,6 +297,10 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
         allowCustomUpload: ps?.allowCustomUpload ?? true,
         allowDimensionControls: ps?.allowDimensionControls ?? true,
         allowFrameSelection: ps?.allowFrameSelection ?? true,
+        museumSizeMode: ps?.museumSizeMode || 'auto_image',
+        museumScale: ps?.museumScale ?? 1,
+        museumWidthCm: ps?.museumWidthCm ?? art.dimensions.widthCm,
+        museumHeightCm: ps?.museumHeightCm ?? art.dimensions.heightCm,
       },
       featured: art.featured,
     });
@@ -1224,6 +1232,10 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                                   allowCustomUpload: true,
                                   allowDimensionControls: true,
                                   allowFrameSelection: true,
+                                  museumSizeMode: 'auto_image',
+                                  museumScale: 1,
+                                  museumWidthCm: artForm.widthCm || 120,
+                                  museumHeightCm: artForm.heightCm || 120,
                                 },
                               })
                             }
@@ -1368,6 +1380,113 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               }
                               className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
                             />
+                          </div>
+                        </div>
+
+                        {/* 3D Museum Sizing & Aspect Ratio Controls */}
+                        <div className="bg-white border border-stone-200 p-3.5 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-800">
+                              3D Museum Display Size & Proportions
+                            </p>
+                            <span className="text-[11px] text-stone-500">
+                              Adapts frame & pedestal dimensions inside the 3D Museum
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                            <div className="md:col-span-2">
+                              <label className="block text-stone-600 mb-1">3D Sizing Mode</label>
+                              <select
+                                value={artForm.previewSettings.museumSizeMode || 'auto_image'}
+                                onChange={(e) =>
+                                  setArtForm({
+                                    ...artForm,
+                                    previewSettings: {
+                                      ...artForm.previewSettings,
+                                      museumSizeMode: e.target.value as
+                                        | 'auto_image'
+                                        | 'physical'
+                                        | 'custom',
+                                    },
+                                  })
+                                }
+                                className="w-full border border-stone-300 bg-white px-3 py-2"
+                              >
+                                <option value="auto_image">
+                                  Auto — Match Uploaded Image Ratio
+                                </option>
+                                <option value="physical">
+                                  Physical Dimensions ({artForm.widthCm} × {artForm.heightCm} cm)
+                                </option>
+                                <option value="custom">Custom 3D Dimensions (cm)</option>
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block text-stone-600 mb-1">
+                                3D Scale Multiplier (0.4x – 2.5x)
+                              </label>
+                              <input
+                                type="number"
+                                step="0.1"
+                                min={0.4}
+                                max={2.5}
+                                value={artForm.previewSettings.museumScale ?? 1}
+                                onChange={(e) =>
+                                  setArtForm({
+                                    ...artForm,
+                                    previewSettings: {
+                                      ...artForm.previewSettings,
+                                      museumScale: Number(e.target.value),
+                                    },
+                                  })
+                                }
+                                className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                              />
+                            </div>
+
+                            {artForm.previewSettings.museumSizeMode === 'custom' && (
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-stone-600 mb-1">3D Width (cm)</label>
+                                  <input
+                                    type="number"
+                                    min={30}
+                                    max={400}
+                                    value={artForm.previewSettings.museumWidthCm ?? artForm.widthCm}
+                                    onChange={(e) =>
+                                      setArtForm({
+                                        ...artForm,
+                                        previewSettings: {
+                                          ...artForm.previewSettings,
+                                          museumWidthCm: Number(e.target.value),
+                                        },
+                                      })
+                                    }
+                                    className="w-full border border-stone-300 bg-white px-2.5 py-2 tabular-nums"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-stone-600 mb-1">3D Height (cm)</label>
+                                  <input
+                                    type="number"
+                                    min={30}
+                                    max={320}
+                                    value={artForm.previewSettings.museumHeightCm ?? artForm.heightCm}
+                                    onChange={(e) =>
+                                      setArtForm({
+                                        ...artForm,
+                                        previewSettings: {
+                                          ...artForm.previewSettings,
+                                          museumHeightCm: Number(e.target.value),
+                                        },
+                                      })
+                                    }
+                                    className="w-full border border-stone-300 bg-white px-2.5 py-2 tabular-nums"
+                                  />
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </div>
 

@@ -1215,6 +1215,22 @@ function sanitizePreviewSettings(raw: unknown): ArtworkPreviewSettings | undefin
   if (typeof r.allowFrameSelection === 'boolean') {
     settings.allowFrameSelection = r.allowFrameSelection;
   }
+  if (
+    r.museumSizeMode === 'auto_image' ||
+    r.museumSizeMode === 'physical' ||
+    r.museumSizeMode === 'custom'
+  ) {
+    settings.museumSizeMode = r.museumSizeMode;
+  }
+  if (r.museumScale !== undefined && Number(r.museumScale) > 0) {
+    settings.museumScale = Math.round(Math.min(2.5, Math.max(0.4, Number(r.museumScale))) * 100) / 100;
+  }
+  if (r.museumWidthCm !== undefined && Number(r.museumWidthCm) > 0) {
+    settings.museumWidthCm = Math.round(Math.min(400, Math.max(30, Number(r.museumWidthCm))));
+  }
+  if (r.museumHeightCm !== undefined && Number(r.museumHeightCm) > 0) {
+    settings.museumHeightCm = Math.round(Math.min(320, Math.max(30, Number(r.museumHeightCm))));
+  }
   return Object.keys(settings).length > 0 ? settings : undefined;
 }
 
