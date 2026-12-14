@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import mysql from 'mysql2/promise';
+import { Pool as PgPool } from 'pg';
 import type {
   AdminPermission,
   Artwork,
@@ -74,7 +76,7 @@ function createSeedDatabase(): GalleryDatabase {
     {
       id: 'art-1',
       accessionNumber: 'SG-2023-001',
-      title: 'Bonfire Fade Out',
+      title: 'Bonfirefiles',
       artist: 'Soullmon',
       category: 'Paintings',
       medium: 'Oil Paint on Linen Canvas',
@@ -433,7 +435,7 @@ function createSeedDatabase(): GalleryDatabase {
   ];
 
   const editorial: EditorialContent = {
-    heroTitle: 'ORIGINAL WORKS BY SOULLMON STUDIO',
+    heroTitle: 'ORIGINAL WORKS BY SOULLMON',
     heroSubtitle:
       'A private curated platform for original paintings, collectible sculptures, and archival editions — available through direct acquisition and certified real-time auctions.',
     heroBannerImage: '/gallery/featured.jpeg',
@@ -701,9 +703,235 @@ function migrateIndonesianSeedToEnglish(db: GalleryDatabase): boolean {
   return changed;
 }
 
+type SqlDriver =
+  | { kind: 'json' }
+  | { kind: 'mysql'; pool: mysql.Pool }
+  | { kind: 'postgres'; pool: PgPool };
+
 let dbInstance: GalleryDatabase | null = null;
+let sqlDriver: SqlDriver = { kind: 'json' };
+let storageStatus: { mode: 'mysql' | 'postgres' | 'json'; detail: string } = {
+  mode: 'json',
+  detail: 'Local JSON store (data/gallery-db.json)',
+};
 const auctionLocks = new Map<string, Promise<unknown>>();
 let dbWriteQueue: Promise<void> = Promise.resolve();
+
+function resolveSqlConfig(): {
+  kind: 'mysql' | 'postgres';
+  connectionString?: string;
+  host?: string;
+  port?: number;
+  user?: string;
+  password?: string;
+  database?: string;
+  ssl?: boolean;
+} | null {
+  const url = (process.env.DATABASE_URL || process.env.MYSQL_URL || '').trim();
+  const ssl = process.env.DB_SSL === 'true';
+
+  if (url) {
+    if (url.startsWith('postgres://') || url.startsWith('postgresql://')) {
+      return { kind: 'postgres', connectionString: url, ssl };
+    }
+    if (url.startsWith('mysql://') || url.startsWith('mariadb://')) {
+      return { kind: 'mysql', connectionString: url, ssl };
+    }
+  }
+
+  const host = (process.env.DB_HOST || process.env.MYSQL_HOST || '').trim();
+  const database = (process.env.DB_NAME || process.env.MYSQL_DATABASE || '').trim();
+  const user = (process.env.DB_USER || process.env.MYSQL_USER || '').trim();
+  const password = process.env.DB_PASSWORD ?? process.env.MYSQL_PASSWORD ?? '';
+  const dbType = (process.env.DB_TYPE || '').trim().toLowerCase();
+  const rawPort = Number(process.env.DB_PORT || process.env.MYSQL_PORT);
+
+  if (host && database && user) {
+    const kind: 'mysql' | 'postgres' =
+      dbType === 'postgres' || dbType === 'postgresql' || rawPort === 5432
+        ? 'postgres'
+        : 'mysql';
+    const port =
+      Number.isFinite(rawPort) && rawPort > 0
+        ? Math.floor(rawPort)
+        : kind === 'postgres'
+          ? 5432
+          : 3306;
+    return { kind, host, port, user, password, database, ssl };
+  }
+
+  return null;
+}
+
+function hydrateAndMigrateDb(parsed: GalleryDatabase): { db: GalleryDatabase; migrated: boolean } {
+  const migrated = migrateIndonesianSeedToEnglish(parsed);
+  parsed.settings.categoryPreviewModes = Object.fromEntries(
+    (parsed.settings.categories || DEFAULT_CATEGORIES).map((c) => [c.name, c.defaultPreviewMode])
+  );
+  return { db: parsed, migrated };
+}
+
+function readLocalJsonDb(): GalleryDatabase | null {
+  try {
+    if (!fs.existsSync(DB_FILE)) return null;
+    const raw = fs.readFileSync(DB_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as GalleryDatabase;
+    const { db } = hydrateAndMigrateDb(parsed);
+    return db;
+  } catch {
+    return null;
+  }
+}
+
+async function persistSqlState(driver: SqlDriver, db: GalleryDatabase): Promise<void> {
+  const jsonPayload = JSON.stringify(db);
+  if (driver.kind === 'mysql') {
+    await driver.pool.execute(
+      `INSERT INTO soullmon_gallery_store (id, payload, updated_at)
+       VALUES (?, ?, NOW(3))
+       ON DUPLICATE KEY UPDATE payload = VALUES(payload), updated_at = NOW(3)`,
+      ['primary', jsonPayload]
+    );
+  } else if (driver.kind === 'postgres') {
+    await driver.pool.query(
+      `INSERT INTO soullmon_gallery_store (id, payload, updated_at)
+       VALUES ($1, $2, NOW())
+       ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+      ['primary', jsonPayload]
+    );
+  }
+}
+
+export function getStorageStatus() {
+  return storageStatus;
+}
+
+export async function initStore(): Promise<GalleryDatabase> {
+  const cfg = resolveSqlConfig();
+  if (!cfg) {
+    return loadDb();
+  }
+
+  try {
+    if (cfg.kind === 'mysql') {
+      const pool = cfg.connectionString
+        ? mysql.createPool({
+            uri: cfg.connectionString,
+            waitForConnections: true,
+            connectionLimit: 5,
+            ssl: cfg.ssl ? { rejectUnauthorized: false } : undefined,
+          })
+        : mysql.createPool({
+            host: cfg.host,
+            port: cfg.port,
+            user: cfg.user,
+            password: cfg.password,
+            database: cfg.database,
+            waitForConnections: true,
+            connectionLimit: 5,
+            ssl: cfg.ssl ? { rejectUnauthorized: false } : undefined,
+          });
+
+      await pool.execute(
+        `CREATE TABLE IF NOT EXISTS soullmon_gallery_store (
+          id VARCHAR(64) NOT NULL PRIMARY KEY,
+          payload LONGTEXT NOT NULL,
+          updated_at DATETIME(3) NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+      );
+
+      const [rows] = await pool.execute(
+        'SELECT payload FROM soullmon_gallery_store WHERE id = ? LIMIT 1',
+        ['primary']
+      );
+      const list = Array.isArray(rows) ? (rows as Array<{ payload?: string }>) : [];
+      sqlDriver = { kind: 'mysql', pool };
+      storageStatus = {
+        mode: 'mysql',
+        detail: `MySQL connected (${cfg.host || 'URI'}:${cfg.port || 3306}/${cfg.database || ''})`,
+      };
+
+      if (list[0]?.payload) {
+        const parsed = JSON.parse(list[0].payload) as GalleryDatabase;
+        const { db, migrated } = hydrateAndMigrateDb(parsed);
+        dbInstance = db;
+        if (migrated) {
+          await persistSqlState(sqlDriver, db);
+        }
+      } else {
+        const initial = readLocalJsonDb() || createSeedDatabase();
+        dbInstance = initial;
+        await persistSqlState(sqlDriver, initial);
+      }
+
+      persistDbSync(dbInstance);
+      console.log(`[Store] ${storageStatus.detail}`);
+      return dbInstance;
+    } else {
+      const pool = cfg.connectionString
+        ? new PgPool({
+            connectionString: cfg.connectionString,
+            max: 5,
+            ssl: cfg.ssl ? { rejectUnauthorized: false } : undefined,
+          })
+        : new PgPool({
+            host: cfg.host,
+            port: cfg.port,
+            user: cfg.user,
+            password: cfg.password,
+            database: cfg.database,
+            max: 5,
+            ssl: cfg.ssl ? { rejectUnauthorized: false } : undefined,
+          });
+
+      await pool.query(
+        `CREATE TABLE IF NOT EXISTS soullmon_gallery_store (
+          id VARCHAR(64) PRIMARY KEY,
+          payload TEXT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )`
+      );
+
+      const res = await pool.query<{ payload: string }>(
+        'SELECT payload FROM soullmon_gallery_store WHERE id = $1 LIMIT 1',
+        ['primary']
+      );
+      sqlDriver = { kind: 'postgres', pool };
+      storageStatus = {
+        mode: 'postgres',
+        detail: `PostgreSQL connected (${cfg.host || 'URI'}:${cfg.port || 5432}/${cfg.database || ''})`,
+      };
+
+      if (res.rows[0]?.payload) {
+        const parsed = JSON.parse(res.rows[0].payload) as GalleryDatabase;
+        const { db, migrated } = hydrateAndMigrateDb(parsed);
+        dbInstance = db;
+        if (migrated) {
+          await persistSqlState(sqlDriver, db);
+        }
+      } else {
+        const initial = readLocalJsonDb() || createSeedDatabase();
+        dbInstance = initial;
+        await persistSqlState(sqlDriver, initial);
+      }
+
+      persistDbSync(dbInstance);
+      console.log(`[Store] ${storageStatus.detail}`);
+      return dbInstance;
+    }
+  } catch (err) {
+    console.error(
+      '[Store] Failed to connect to configured SQL database; falling back to local JSON store:',
+      err instanceof Error ? err.message : err
+    );
+    sqlDriver = { kind: 'json' };
+    storageStatus = {
+      mode: 'json',
+      detail: 'Fallback to local JSON store (SQL connection failed)',
+    };
+    return loadDb();
+  }
+}
 
 export function loadDb(): GalleryDatabase {
   if (dbInstance) return dbInstance;
@@ -713,14 +941,9 @@ export function loadDb(): GalleryDatabase {
     }
     if (fs.existsSync(DB_FILE)) {
       const raw = fs.readFileSync(DB_FILE, 'utf8');
-      dbInstance = JSON.parse(raw) as GalleryDatabase;
-      const migrated = migrateIndonesianSeedToEnglish(dbInstance);
-      dbInstance.settings.categoryPreviewModes = Object.fromEntries(
-        (dbInstance.settings.categories || DEFAULT_CATEGORIES).map((c) => [
-          c.name,
-          c.defaultPreviewMode,
-        ])
-      );
+      const parsed = JSON.parse(raw) as GalleryDatabase;
+      const { db, migrated } = hydrateAndMigrateDb(parsed);
+      dbInstance = db;
       if (migrated) {
         persistDbSync(dbInstance);
       }
@@ -749,8 +972,15 @@ export function persistDbSync(db: GalleryDatabase): void {
 
 export function saveDb(): Promise<void> {
   const db = loadDb();
-  dbWriteQueue = dbWriteQueue.then(() => {
+  dbWriteQueue = dbWriteQueue.then(async () => {
     persistDbSync(db);
+    if (sqlDriver.kind !== 'json') {
+      try {
+        await persistSqlState(sqlDriver, db);
+      } catch (err) {
+        console.error('[Store] Failed to persist state to SQL database:', err);
+      }
+    }
   });
   return dbWriteQueue;
 }

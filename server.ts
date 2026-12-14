@@ -4,7 +4,14 @@ import crypto from 'crypto';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { loadDb, saveDb, withAuctionLock, LEGACY_CATEGORY_TO_ENGLISH } from './server/store';
+import {
+  getStorageStatus,
+  initStore,
+  loadDb,
+  saveDb,
+  withAuctionLock,
+  LEGACY_CATEGORY_TO_ENGLISH,
+} from './server/store';
 import {
   extractBearerUser,
   hashPassword,
@@ -45,9 +52,41 @@ import type {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Load local .env if present (useful on Hostinger / VPS where env file is uploaded)
+const envFilePath = path.resolve(__dirname, '.env');
+if (fs.existsSync(envFilePath)) {
+  try {
+    const lines = fs.readFileSync(envFilePath, 'utf8').split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = line.slice(0, eqIdx).trim();
+      let val = line.slice(eqIdx + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      if (process.env[key] === undefined) {
+        process.env[key] = val;
+      }
+    }
+  } catch {
+    // Ignore malformed .env
+  }
+}
+
 const app = express();
 app.set('trust proxy', true);
 app.use(express.json({ limit: '15mb' }));
+
+app.get('/api/health', (_req, res) => {
+  const storage = getStorageStatus();
+  res.json({ ok: true, storageMode: storage.mode });
+});
 
 const COA_DIR = path.resolve(__dirname, 'data', 'coa');
 if (!fs.existsSync(COA_DIR)) {
@@ -2191,7 +2230,7 @@ app.delete('/api/admin/staff/:id', requireAdmin(), async (req: AuthenticatedRequ
 
 // --- Server Startup with Vite Dev Middleware or Static Production ---
 async function startServer() {
-  loadDb();
+  await initStore();
   startAuctionScheduler(broadcastSse);
 
   const isProd = process.env.NODE_ENV === 'production';
