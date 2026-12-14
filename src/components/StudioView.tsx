@@ -10,24 +10,13 @@ interface StudioViewProps {
   onSelectArtwork: (artwork: Artwork) => void;
 }
 
-const COLLAGE_TILE_SPANS = [
-  'col-span-2 row-span-2 sm:col-span-2 sm:row-span-3 lg:col-span-2 lg:row-span-3', // medium portrait/feature
-  'col-span-1 row-span-2 sm:col-span-2 sm:row-span-2 lg:col-span-1 lg:row-span-2', // compact vertical
-  'col-span-2 row-span-1 sm:col-span-2 sm:row-span-2 lg:col-span-2 lg:row-span-2', // wide landscape
-  'col-span-1 row-span-1 sm:col-span-1 sm:row-span-2 lg:col-span-1 lg:row-span-2', // slim tall
-  'col-span-1 row-span-2 sm:col-span-2 sm:row-span-1 lg:col-span-2 lg:row-span-1', // wide strip
-  'col-span-1 row-span-1 sm:col-span-1 sm:row-span-1 lg:col-span-1 lg:row-span-1', // compact square
-  'col-span-2 row-span-2 sm:col-span-3 sm:row-span-2 lg:col-span-2 lg:row-span-2', // balanced square
-  'col-span-1 row-span-2 sm:col-span-1 sm:row-span-3 lg:col-span-1 lg:row-span-3', // tall upright
-];
-
-function hashSeed(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i += 1) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return Math.abs(h);
+function getMasonryColumnClass(count: number): string {
+  if (count <= 1) return 'columns-1 max-w-[220px]';
+  if (count === 2) return 'columns-2 max-w-[440px]';
+  if (count === 3) return 'columns-2 sm:columns-3 max-w-[660px]';
+  if (count === 4) return 'columns-2 sm:columns-4 max-w-[880px]';
+  if (count === 5) return 'columns-2 sm:columns-3 md:columns-5 max-w-[1100px]';
+  return 'columns-2 sm:columns-3 md:columns-5 lg:columns-6';
 }
 
 export const StudioView: React.FC<StudioViewProps> = ({
@@ -86,7 +75,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
         </div>
       </section>
 
-      {/* Year-by-Year Pure-Image Collage Archive */}
+      {/* Year-by-Year Uncropped Pure-Image Collage Archive */}
       <section className="space-y-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 border-b border-stone-200 pb-4">
           <div>
@@ -146,30 +135,24 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   </span>
                 </div>
 
-                {/* Dense Pure-Image Varied-Size Photo Collage */}
-                <div className="bg-white p-1.5 border border-stone-200 grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-8 grid-flow-dense auto-rows-[62px] sm:auto-rows-[66px] lg:auto-rows-[72px] gap-1.5">
-                  {group.items.map((art, idx) => {
-                    const spanIndex =
-                      hashSeed(`${group.year}-${art.id}-${idx}`) % COLLAGE_TILE_SPANS.length;
-                    const spanClass = COLLAGE_TILE_SPANS[spanIndex];
-
-                    return (
-                      <button
-                        type="button"
-                        key={art.id}
-                        onClick={() => onSelectArtwork(art)}
-                        aria-label={art.title}
-                        title={art.title}
-                        className={`${spanClass} group relative overflow-hidden bg-[#EFECE5] block w-full h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]`}
-                      >
-                        <ArtworkImage
-                          src={art.images[0]}
-                          alt={art.title}
-                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
-                        />
-                      </button>
-                    );
-                  })}
+                {/* Uncropped Pure-Image Masonry Collage Following Each Image's Natural Ratio */}
+                <div className={`${getMasonryColumnClass(group.items.length)} gap-2`}>
+                  {group.items.map((art) => (
+                    <button
+                      type="button"
+                      key={art.id}
+                      onClick={() => onSelectArtwork(art)}
+                      aria-label={art.title}
+                      title={art.title}
+                      className="block w-full break-inside-avoid mb-2 overflow-hidden bg-[#EFECE5] border border-stone-200 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A]"
+                    >
+                      <ArtworkImage
+                        src={art.images[0]}
+                        alt={art.title}
+                        className="w-full h-auto block transition-transform duration-500 group-hover:scale-[1.03]"
+                      />
+                    </button>
+                  ))}
                 </div>
               </div>
             ))}

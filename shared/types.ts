@@ -19,8 +19,17 @@ export interface GalleryCategory {
   defaultPreviewMode: ResolvedPreviewMode;
 }
 
+export interface RoomWallPreset {
+  id: string;
+  label: string;
+  imageUrl: string;
+  defaultX?: number;
+  defaultY?: number;
+  defaultWidthCm?: number;
+}
+
 export interface ArtworkPreviewSettings {
-  defaultWallPreset?: 'living_room' | 'bedroom' | 'museum';
+  defaultWallPreset?: string;
   defaultPedestalPreset?: 'pedestal' | 'table' | 'vitrine';
   defaultWallWidthCm?: number;
   defaultSurfaceWidthCm?: number;
@@ -28,10 +37,6 @@ export interface ArtworkPreviewSettings {
   allowCustomUpload?: boolean;
   allowDimensionControls?: boolean;
   allowFrameSelection?: boolean;
-  museumSizeMode?: 'auto_image' | 'physical' | 'custom';
-  museumScale?: number;
-  museumWidthCm?: number;
-  museumHeightCm?: number;
 }
 
 export interface ProvenanceEntry {
@@ -237,6 +242,7 @@ export interface SystemSettings {
   paymentMethods: PaymentMethodConfig[];
   categories: GalleryCategory[];
   categoryPreviewModes?: Record<string, ResolvedPreviewMode>;
+  roomWalls?: RoomWallPreset[];
 }
 
 export interface UserNotification {

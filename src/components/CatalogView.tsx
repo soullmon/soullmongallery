@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Search, Gavel, ArrowRight, Clock, ShoppingBag, Check, Box } from 'lucide-react';
+import { Search, Gavel, ArrowRight, Clock, ShoppingBag, Check } from 'lucide-react';
 import type { PublicAuction } from '../api';
 import {
   ARTWORK_STATUS_LABEL,
@@ -24,7 +24,6 @@ interface CatalogViewProps {
   onAddToCart: (artwork: Artwork) => void;
   onSelectArtwork: (artwork: Artwork) => void;
   onJumpToLiveAuctions: () => void;
-  onExploreMuseum?: () => void;
 }
 
 export const CatalogView: React.FC<CatalogViewProps> = ({
@@ -39,7 +38,6 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   onAddToCart,
   onSelectArtwork,
   onJumpToLiveAuctions,
-  onExploreMuseum,
 }) => {
   const [category, setCategory] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'all' | ArtworkStatus>(initialStatusFilter);
@@ -108,20 +106,33 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
   return (
     <div className="space-y-8 pb-16">
-      {/* Compact Editorial Hero Banner */}
-      <section className="border-b border-stone-200 bg-white">
-        <div className="max-w-[1280px] mx-auto px-6 py-5 lg:py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+      {/* Compact Full-Bleed Background Hero Banner */}
+      <section className="relative overflow-hidden border-b border-stone-200 bg-stone-900">
+        <div className="absolute inset-0">
+          <ArtworkImage
+            src={
+              editorial.heroBannerImage ||
+              GALLERY_ASSETS.heroStudioAtelier ||
+              featuredArtwork?.images[0]
+            }
+            alt={editorial.heroTitle || featuredArtwork?.title || 'soullmongallery'}
+            className="w-full h-full object-cover object-center"
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-black/50 via-black/25 to-transparent" />
+        </div>
+
+        <div className="relative z-10 max-w-[1280px] mx-auto px-4 sm:px-6 py-5 sm:py-6 lg:py-7 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
           <div className="lg:col-span-7 flex flex-col justify-center space-y-3.5">
             <div className="space-y-1.5">
-              <div className="flex items-center gap-2 text-[11px] uppercase tracking-widest text-stone-500">
+              <div className="flex items-center gap-2 text-[11px] uppercase tracking-widest text-stone-100">
                 <span>South Jakarta Studio Curation</span>
                 <span aria-hidden="true">·</span>
                 <span>{activeAuctionCount} Live Auctions</span>
               </div>
-              <h1 className="font-serif-display uppercase text-2xl md:text-3xl font-semibold text-stone-900 leading-tight text-balance">
+              <h1 className="font-serif-display uppercase text-2xl sm:text-3xl font-semibold text-white leading-tight text-balance">
                 {editorial.heroTitle}
               </h1>
-              <p className="text-xs sm:text-sm text-stone-600 leading-relaxed max-w-xl line-clamp-2">
+              <p className="text-xs sm:text-sm text-stone-100 leading-relaxed max-w-xl line-clamp-2">
                 {editorial.heroSubtitle}
               </p>
             </div>
@@ -131,7 +142,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectArtwork(featuredArtwork)}
-                  className="bg-[#1C1917] text-white px-4 py-2 text-[11px] font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="btn-soullmon-gradient px-4 py-2 text-[11px] font-semibold uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shadow-sm"
                 >
                   View Featured Work
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -140,62 +151,55 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <button
                 type="button"
                 onClick={onJumpToLiveAuctions}
-                className="border border-stone-300 bg-white text-stone-900 px-4 py-2 text-[11px] font-semibold uppercase tracking-wider hover:border-[#1E3A8A] hover:text-[#1E3A8A] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="border border-white/65 bg-white/15 backdrop-blur-sm text-white px-4 py-2 text-[11px] font-semibold uppercase tracking-wider hover:bg-white/25 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Gavel className="w-3.5 h-3.5" />
                 Live Auctions
               </button>
-              {onExploreMuseum && (
-                <button
-                  type="button"
-                  onClick={onExploreMuseum}
-                  className="border border-stone-300 bg-[#FBF9F5] text-stone-900 px-4 py-2 text-[11px] font-semibold uppercase tracking-wider hover:border-[#1E3A8A] hover:text-[#1E3A8A] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Box className="w-3.5 h-3.5" />
-                  3D Museum Tour
-                </button>
-              )}
             </div>
           </div>
 
-          <div
-            onClick={() => featuredArtwork && onSelectArtwork(featuredArtwork)}
-            className="lg:col-span-5 relative h-40 sm:h-44 lg:h-48 bg-stone-100 overflow-hidden cursor-pointer group"
-          >
-            <ArtworkImage
-              src={editorial.heroBannerImage || featuredArtwork?.images[0]}
-              alt={featuredArtwork?.title || editorial.heroTitle}
-              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
-            {featuredArtwork && (
-              <div className="absolute bottom-0 left-0 right-0 p-4 text-white flex items-end justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-[10px] uppercase tracking-widest text-stone-300">
-                    Featured · {featuredArtwork.accessionNumber}
-                  </p>
-                  <p className="font-serif-display uppercase text-lg font-medium mt-0.5 truncate">
-                    {featuredArtwork.title}
-                  </p>
-                  <p className="text-[11px] text-stone-300 truncate">
-                    {featuredArtwork.medium} · {featuredArtwork.dimensions.label}
-                  </p>
+          {featuredArtwork && (
+            <div className="lg:col-span-5">
+              <button
+                type="button"
+                onClick={() => onSelectArtwork(featuredArtwork)}
+                className="relative w-full h-44 sm:h-48 lg:h-52 overflow-hidden text-left group shadow-md"
+              >
+                <ArtworkImage
+                  src={featuredArtwork.images[0]}
+                  alt={featuredArtwork.title}
+                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                />
+                <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
+                <div className="absolute bottom-0 left-0 right-0 p-4 text-white flex items-end justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[10px] uppercase tracking-widest text-stone-200">
+                      Featured · {featuredArtwork.accessionNumber}
+                    </p>
+                    <p className="font-serif-display uppercase text-lg font-medium mt-0.5 truncate">
+                      {featuredArtwork.title}
+                    </p>
+                    <p className="text-[11px] text-stone-200 truncate">
+                      {featuredArtwork.medium} · {featuredArtwork.dimensions.label}
+                    </p>
+                  </div>
+                  <span className="text-xs font-medium shrink-0 underline underline-offset-4">
+                    View & Bid
+                  </span>
                 </div>
-                <span className="text-xs font-medium shrink-0 underline underline-offset-4">
-                  View & Bid
-                </span>
-              </div>
-            )}
-          </div>
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
       {/* Sticky Product Menu & Filter Bar Right Below Hero */}
       <section className="sticky top-16 z-20 bg-[#FBF9F5]/95 backdrop-blur border-b border-stone-200">
-        <div className="max-w-[1280px] mx-auto px-3 sm:px-6 py-2.5 sm:py-3 space-y-2 sm:space-y-3">
-          {/* Category Menu Tabs */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 sm:gap-3">
-            <div className="flex items-center gap-1 bg-[#EFECE5] p-1 overflow-x-auto max-w-full">
+        <div className="max-w-[1280px] mx-auto px-3 sm:px-6 py-2.5 sm:py-3 space-y-2 sm:space-y-2.5">
+          {/* Row 1: Category Menu Tabs (Left) + Search Input (Right, aligned with filters below) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 sm:gap-4 items-center">
+            <div className="lg:col-span-7 flex items-center gap-1 bg-[#EFECE5] p-1 overflow-x-auto max-w-full">
               <button
                 type="button"
                 onClick={() => setCategory('ALL')}
@@ -223,7 +227,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               ))}
             </div>
 
-            <div className="relative w-full md:w-64 shrink-0">
+            <div className="lg:col-span-5 relative w-full">
               <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -235,9 +239,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             </div>
           </div>
 
-          {/* Section Heading + Compact Attribute Dropdowns */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="hidden sm:flex items-baseline gap-2.5 min-w-0">
+          {/* Row 2: Section Heading (Left) + 3 Attribute Filters (Right, flush with Search) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 sm:gap-4 items-center">
+            <div className="hidden sm:flex lg:col-span-7 items-baseline gap-2.5 min-w-0">
               <h2 className="font-serif-display uppercase text-lg sm:text-xl font-semibold text-stone-900 truncate">
                 Available Works, Auctions & Archive
               </h2>
@@ -246,12 +250,12 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs overflow-x-auto pb-0.5 sm:pb-0 shrink-0">
+            <div className="lg:col-span-5 grid grid-cols-3 gap-1.5 sm:gap-2 text-[11px] sm:text-xs w-full">
               <select
                 aria-label="Filter artwork status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as 'all' | ArtworkStatus)}
-                className="border border-stone-300 bg-white px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A] shrink-0"
+                className="w-full min-w-0 border border-stone-300 bg-white px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A]"
               >
                 <option value="all">All Statuses</option>
                 <option value="available">Available (Direct Buy)</option>
@@ -264,7 +268,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 aria-label="Filter artwork size"
                 value={sizeFilter}
                 onChange={(e) => setSizeFilter(e.target.value as 'all' | 'small' | 'medium' | 'large')}
-                className="border border-stone-300 bg-white px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A] shrink-0"
+                className="w-full min-w-0 border border-stone-300 bg-white px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A]"
               >
                 <option value="all">All Dimensions</option>
                 <option value="small">Small (&lt; 60 cm)</option>
@@ -276,7 +280,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 aria-label="Filter price range"
                 value={priceFilter}
                 onChange={(e) => setPriceFilter(e.target.value as 'all' | 'under15' | '15to30' | 'over30')}
-                className="border border-stone-300 bg-white px-2 sm:px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A] shrink-0"
+                className="w-full min-w-0 border border-stone-300 bg-white px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A]"
               >
                 <option value="all">All Price Ranges</option>
                 <option value="under15">Under Rp 15M</option>
@@ -436,33 +440,6 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             })}
           </div>
         )}
-      </section>
-
-      {/* Curatorial Story Section */}
-      <section className="max-w-[1280px] mx-auto px-6">
-        <div className="bg-white border border-stone-200 grid grid-cols-1 lg:grid-cols-12 items-stretch">
-          <div className="lg:col-span-5 min-h-[280px] bg-stone-100 overflow-hidden">
-            <ArtworkImage
-              src={GALLERY_ASSETS.heroStudioAtelier}
-              alt="Soullmon Gallery painting studio atelier"
-              className="w-full h-full object-cover"
-            />
-          </div>
-          <div className="lg:col-span-7 p-8 lg:p-12 flex flex-col justify-center space-y-5">
-            <p className="text-xs uppercase tracking-widest text-stone-500">
-              Curatorial Story & Authenticity Standards
-            </p>
-            <h2 className="font-serif-display uppercase text-3xl font-semibold text-stone-900">
-              Directly From the Studio to Your Collection
-            </h2>
-            <p className="text-sm text-stone-700 leading-relaxed max-w-prose">
-              {editorial.curatorialNote}
-            </p>
-            <p className="text-sm text-stone-600 leading-relaxed max-w-prose">
-              {editorial.collectionStatement}
-            </p>
-          </div>
-        </div>
       </section>
     </div>
   );

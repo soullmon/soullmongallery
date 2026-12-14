@@ -45,6 +45,7 @@ import type {
   ProvenanceEntry,
   PublicCollectorEntry,
   ResolvedPreviewMode,
+  RoomWallPreset,
   ShippingMethod,
   ShippingQuote,
 } from './shared/types';
@@ -1175,16 +1176,32 @@ function sanitizeProvenanceList(raw: unknown): ProvenanceEntry[] {
   return entries;
 }
 
+function sanitizeWallImageUrl(raw: unknown): string {
+  if (
+    raw === 'builtin:living_room' ||
+    raw === 'builtin:bedroom' ||
+    raw === 'builtin:museum'
+  ) {
+    return raw;
+  }
+  return sanitizeImageOrDocUrl(raw);
+}
+
+function clampWallNumber(val: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
 function sanitizePreviewSettings(raw: unknown): ArtworkPreviewSettings | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
   const settings: ArtworkPreviewSettings = {};
-  if (
-    r.defaultWallPreset === 'living_room' ||
-    r.defaultWallPreset === 'bedroom' ||
-    r.defaultWallPreset === 'museum'
-  ) {
-    settings.defaultWallPreset = r.defaultWallPreset;
+  if (typeof r.defaultWallPreset === 'string') {
+    const presetId = sanitizeText(r.defaultWallPreset, 80);
+    if (presetId && presetId !== 'custom_photo') {
+      settings.defaultWallPreset = presetId;
+    }
   }
   if (
     r.defaultPedestalPreset === 'pedestal' ||
@@ -1214,22 +1231,6 @@ function sanitizePreviewSettings(raw: unknown): ArtworkPreviewSettings | undefin
   }
   if (typeof r.allowFrameSelection === 'boolean') {
     settings.allowFrameSelection = r.allowFrameSelection;
-  }
-  if (
-    r.museumSizeMode === 'auto_image' ||
-    r.museumSizeMode === 'physical' ||
-    r.museumSizeMode === 'custom'
-  ) {
-    settings.museumSizeMode = r.museumSizeMode;
-  }
-  if (r.museumScale !== undefined && Number(r.museumScale) > 0) {
-    settings.museumScale = Math.round(Math.min(2.5, Math.max(0.4, Number(r.museumScale))) * 100) / 100;
-  }
-  if (r.museumWidthCm !== undefined && Number(r.museumWidthCm) > 0) {
-    settings.museumWidthCm = Math.round(Math.min(400, Math.max(30, Number(r.museumWidthCm))));
-  }
-  if (r.museumHeightCm !== undefined && Number(r.museumHeightCm) > 0) {
-    settings.museumHeightCm = Math.round(Math.min(320, Math.max(30, Number(r.museumHeightCm))));
   }
   return Object.keys(settings).length > 0 ? settings : undefined;
 }
@@ -1641,6 +1642,150 @@ app.delete(
     await saveDb();
     broadcastSse('artwork:updated', { settings: db.settings });
     res.json({ categories: db.settings.categories });
+  }
+);
+
+app.post(
+  '/api/admin/walls',
+  requireAdmin('catalog'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const label = sanitizeText(req.body?.label, 60);
+    const imageUrl = sanitizeWallImageUrl(req.body?.imageUrl);
+    if (!label) {
+      res.status(400).json({ error: 'Wall label is required.' });
+      return;
+    }
+    if (!imageUrl) {
+      res.status(400).json({ error: 'Please upload or provide a valid wall image URL.' });
+      return;
+    }
+
+    const walls = Array.isArray(db.settings.roomWalls) ? db.settings.roomWalls : [];
+    const newWall: RoomWallPreset = {
+      id: `wall-${crypto.randomBytes(4).toString('hex')}`,
+      label,
+      imageUrl,
+      defaultX: clampWallNumber(req.body?.defaultX, 14, 86, 50),
+      defaultY: clampWallNumber(req.body?.defaultY, 18, 78, 36),
+      defaultWidthCm: clampWallNumber(req.body?.defaultWidthCm, 120, 900, 340),
+    };
+    walls.push(newWall);
+    db.settings.roomWalls = walls;
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: 'CREATE_ROOM_WALL',
+      targetType: 'settings',
+      targetId: newWall.id,
+      details: `Added room preview wall "${newWall.label}".`,
+    });
+    await saveDb();
+    broadcastSse('artwork:updated', { settings: db.settings });
+    res.json({ wall: newWall, roomWalls: db.settings.roomWalls });
+  }
+);
+
+app.put(
+  '/api/admin/walls/:id',
+  requireAdmin('catalog'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const walls = Array.isArray(db.settings.roomWalls) ? db.settings.roomWalls : [];
+    const idx = walls.findIndex((w) => w.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Room wall preset not found.' });
+      return;
+    }
+
+    const existing = walls[idx];
+    const label = sanitizeText(req.body?.label, 60) || existing.label;
+    const nextImageUrl =
+      req.body?.imageUrl !== undefined
+        ? sanitizeWallImageUrl(req.body.imageUrl)
+        : existing.imageUrl;
+    if (!nextImageUrl) {
+      res.status(400).json({ error: 'Please provide a valid wall image.' });
+      return;
+    }
+
+    const updated: RoomWallPreset = {
+      id: existing.id,
+      label,
+      imageUrl: nextImageUrl,
+      defaultX:
+        req.body?.defaultX !== undefined
+          ? clampWallNumber(req.body.defaultX, 14, 86, existing.defaultX ?? 50)
+          : (existing.defaultX ?? 50),
+      defaultY:
+        req.body?.defaultY !== undefined
+          ? clampWallNumber(req.body.defaultY, 18, 78, existing.defaultY ?? 36)
+          : (existing.defaultY ?? 36),
+      defaultWidthCm:
+        req.body?.defaultWidthCm !== undefined
+          ? clampWallNumber(req.body.defaultWidthCm, 120, 900, existing.defaultWidthCm ?? 340)
+          : (existing.defaultWidthCm ?? 340),
+    };
+    walls[idx] = updated;
+    db.settings.roomWalls = walls;
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: 'UPDATE_ROOM_WALL',
+      targetType: 'settings',
+      targetId: updated.id,
+      details: `Updated room preview wall "${updated.label}".`,
+    });
+    await saveDb();
+    broadcastSse('artwork:updated', { settings: db.settings });
+    res.json({ wall: updated, roomWalls: db.settings.roomWalls });
+  }
+);
+
+app.delete(
+  '/api/admin/walls/:id',
+  requireAdmin('catalog'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const walls = Array.isArray(db.settings.roomWalls) ? db.settings.roomWalls : [];
+    if (walls.length <= 1) {
+      res.status(400).json({ error: 'At least one room wall option must remain.' });
+      return;
+    }
+    const idx = walls.findIndex((w) => w.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Room wall preset not found.' });
+      return;
+    }
+
+    const [removed] = walls.splice(idx, 1);
+    const fallbackId = walls[0].id;
+    let reassigned = 0;
+    for (const art of db.artworks) {
+      if (art.previewSettings?.defaultWallPreset === removed.id) {
+        art.previewSettings.defaultWallPreset = fallbackId;
+        art.updatedAt = new Date().toISOString();
+        reassigned += 1;
+      }
+    }
+    db.settings.roomWalls = walls;
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: 'DELETE_ROOM_WALL',
+      targetType: 'settings',
+      targetId: removed.id,
+      details: `Deleted room preview wall "${removed.label}"${reassigned > 0 ? ` (${reassigned} artworks reassigned)` : ''}.`,
+    });
+    await saveDb();
+    broadcastSse('artwork:updated', { settings: db.settings });
+    res.json({ roomWalls: db.settings.roomWalls });
   }
 );
 
@@ -2157,6 +2302,27 @@ app.put('/api/admin/settings', requireAdmin('settings'), async (req: Authenticat
       categories.map((c) => [c.name, c.defaultPreviewMode])
     );
   }
+  if (Array.isArray(b.roomWalls) && b.roomWalls.length > 0) {
+    const cleanWalls: RoomWallPreset[] = [];
+    for (const w of b.roomWalls) {
+      if (!w || typeof w !== 'object') continue;
+      const rec = w as Record<string, unknown>;
+      const label = sanitizeText(rec.label, 60);
+      const imageUrl = sanitizeWallImageUrl(rec.imageUrl);
+      if (!label || !imageUrl) continue;
+      cleanWalls.push({
+        id: sanitizeText(rec.id, 60) || `wall-${crypto.randomBytes(4).toString('hex')}`,
+        label,
+        imageUrl,
+        defaultX: clampWallNumber(rec.defaultX, 14, 86, 50),
+        defaultY: clampWallNumber(rec.defaultY, 18, 78, 36),
+        defaultWidthCm: clampWallNumber(rec.defaultWidthCm, 120, 900, 340),
+      });
+    }
+    if (cleanWalls.length > 0) {
+      db.settings.roomWalls = cleanWalls;
+    }
+  }
 
   addAuditLog(db, {
     actorId: req.user!.id,
@@ -2318,11 +2484,11 @@ export class ErrorOverlay extends BaseHTMLElement {}
 
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, '0.0.0.0', () => {
-    console.log(`Soullmon Gallery platform listening on http://0.0.0.0:${port}`);
+    console.log(`soullmongallery platform listening on http://0.0.0.0:${port}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start Soullmon Gallery server:', err);
+  console.error('Failed to start soullmongallery server:', err);
   process.exit(1);
 });

@@ -9,6 +9,7 @@ import type {
   Order,
   PublicCollectorEntry,
   ResolvedPreviewMode,
+  RoomWallPreset,
   ShippingMethod,
   ShippingQuote,
   StaffAccount,
@@ -317,6 +318,41 @@ export const api = {
 
   adminDeleteCategory: (id: string) =>
     apiRequest<{ categories: GalleryCategory[] }>(`/api/admin/categories/${id}`, {
+      method: 'DELETE',
+      tokenMode: 'admin',
+    }),
+
+  adminCreateWall: (payload: {
+    label: string;
+    imageUrl: string;
+    defaultX?: number;
+    defaultY?: number;
+    defaultWidthCm?: number;
+  }) =>
+    apiRequest<{ wall: RoomWallPreset; roomWalls: RoomWallPreset[] }>('/api/admin/walls', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminUpdateWall: (
+    id: string,
+    payload: {
+      label?: string;
+      imageUrl?: string;
+      defaultX?: number;
+      defaultY?: number;
+      defaultWidthCm?: number;
+    }
+  ) =>
+    apiRequest<{ wall: RoomWallPreset; roomWalls: RoomWallPreset[] }>(`/api/admin/walls/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminDeleteWall: (id: string) =>
+    apiRequest<{ roomWalls: RoomWallPreset[] }>(`/api/admin/walls/${id}`, {
       method: 'DELETE',
       tokenMode: 'admin',
     }),

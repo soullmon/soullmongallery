@@ -2,13 +2,11 @@ import type {
   Artwork,
   GalleryCategory,
   ResolvedPreviewMode,
+  RoomWallPreset,
   SystemSettings,
 } from '../shared/types';
 import roomPreviewWallImg from './assets/images/room_preview_wall_1796894804345.jpg';
 import heroStudioAtelierImg from './assets/images/hero_studio_atelier_1796894803766.jpg';
-import livingRoomWallImg from './assets/images/living_room_wall_1796895903948.jpg';
-import bedroomWallImg from './assets/images/bedroom_wall_1796895904497.jpg';
-import museumWallImg from './assets/images/museum_wall_1796895904221.jpg';
 import pedestalPlinthBgImg from './assets/images/pedestal_plinth_bg_1796897276177.jpg';
 import collectorTableBgImg from './assets/images/collector_table_bg_1796897277086.jpg';
 import vitrineStudioBgImg from './assets/images/vitrine_studio_bg_1796897276973.jpg';
@@ -16,9 +14,10 @@ import vitrineStudioBgImg from './assets/images/vitrine_studio_bg_1796897276973.
 export const GALLERY_ASSETS = {
   roomPreviewWall: roomPreviewWallImg,
   heroStudioAtelier: heroStudioAtelierImg,
-  livingRoomWall: livingRoomWallImg,
-  bedroomWall: bedroomWallImg,
-  museumWall: museumWallImg,
+  livingRoomWall: '/assets/aistudio/office_523ef558.jpeg',
+  officeWall: '/assets/aistudio/office_523ef558.jpeg',
+  bedroomWall: '/assets/aistudio/bedroom_32460765.jpeg',
+  museumWall: '/assets/aistudio/museum_0c2eaa3e.jpeg',
   pedestalPlinthBg: pedestalPlinthBgImg,
   collectorTableBg: collectorTableBgImg,
   vitrineStudioBg: vitrineStudioBgImg,
@@ -61,6 +60,49 @@ export function getGalleryCategories(settings?: SystemSettings | null): GalleryC
     return settings.categories;
   }
   return DEFAULT_CATEGORIES;
+}
+
+export const DEFAULT_ROOM_WALLS: RoomWallPreset[] = [
+  {
+    id: 'museum',
+    label: 'Museum',
+    imageUrl: '/assets/aistudio/museum_0c2eaa3e.jpeg',
+    defaultX: 50,
+    defaultY: 47,
+    defaultWidthCm: 360,
+  },
+  {
+    id: 'office',
+    label: 'Office',
+    imageUrl: '/assets/aistudio/office_523ef558.jpeg',
+    defaultX: 66,
+    defaultY: 45,
+    defaultWidthCm: 420,
+  },
+  {
+    id: 'bedroom',
+    label: 'Bedroom',
+    imageUrl: '/assets/aistudio/bedroom_32460765.jpeg',
+    defaultX: 48,
+    defaultY: 31,
+    defaultWidthCm: 360,
+  },
+];
+
+export function resolveWallImageUrl(imageUrl?: string): string {
+  if (!imageUrl || imageUrl === 'builtin:museum') return GALLERY_ASSETS.museumWall;
+  if (imageUrl === 'builtin:office' || imageUrl === 'builtin:living_room') {
+    return GALLERY_ASSETS.officeWall;
+  }
+  if (imageUrl === 'builtin:bedroom') return GALLERY_ASSETS.bedroomWall;
+  return imageUrl;
+}
+
+export function getRoomWalls(settings?: SystemSettings | null): RoomWallPreset[] {
+  if (settings?.roomWalls && settings.roomWalls.length > 0) {
+    return settings.roomWalls;
+  }
+  return DEFAULT_ROOM_WALLS;
 }
 
 export function resolveArtworkPreviewMode(

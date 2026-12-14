@@ -18,14 +18,13 @@ import { LiveAuctionsView } from './components/LiveAuctionsView';
 import { StudioView } from './components/StudioView';
 import { CollectorsView } from './components/CollectorsView';
 import { BuyerPortalView } from './components/BuyerPortalView';
-import { Museum3DView } from './components/Museum3DView';
 import { CmsView } from './components/CmsView';
 import { ArtworkDetailModal } from './components/ArtworkDetailModal';
 import { CheckoutModal } from './components/CheckoutModal';
 import { BuyerAuthModal } from './components/BuyerAuthModal';
 import { CartDrawerModal } from './components/CartDrawerModal';
 
-type ActiveRoute = 'catalog' | 'auctions' | 'archive' | 'collectors' | 'museum' | 'portal' | 'cms';
+type ActiveRoute = 'catalog' | 'auctions' | 'archive' | 'collectors' | 'portal' | 'cms';
 
 function detectInitialRoute(): ActiveRoute {
   if (typeof window === 'undefined') return 'catalog';
@@ -46,6 +45,8 @@ export const App: React.FC = () => {
 
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [nowTickMs, setNowTickMs] = useState(() => Date.now());
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [isScrolled, setIsScrolled] = useState(false);
 
   // Buyer auth & personal ledger
   const [buyerUser, setBuyerUser] = useState<AuthSessionUser | null>(null);
@@ -156,6 +157,28 @@ export const App: React.FC = () => {
     const id = setInterval(() => setNowTickMs(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+
+  // Track window scroll progress for the navbar loading-style gradient bar
+  useEffect(() => {
+    const updateScroll = () => {
+      const y = window.scrollY || document.documentElement.scrollTop || 0;
+      const docHeight =
+        document.documentElement.scrollHeight - window.innerHeight;
+      setIsScrolled(y > 4);
+      if (docHeight <= 0) {
+        setScrollProgress(0);
+      } else {
+        setScrollProgress(Math.min(100, Math.max(0, (y / docHeight) * 100)));
+      }
+    };
+    updateScroll();
+    window.addEventListener('scroll', updateScroll, { passive: true });
+    window.addEventListener('resize', updateScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', updateScroll);
+      window.removeEventListener('resize', updateScroll);
+    };
+  }, [route, loading]);
 
   // SSE Real-time Event Stream
   useEffect(() => {
@@ -308,24 +331,24 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#1C1917]">
       {/* Top Bar Contract: 3 zones separated by gap-8, single-line controls */}
-      <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-stone-200">
+      <header className="no-print sticky top-0 z-30 bg-black text-white border-b border-white/10">
         <div className="max-w-[1380px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
           {/* Zone 1: Single-element Brand Wordmark */}
           <button
             type="button"
             onClick={() => navigate('catalog')}
-            className="font-serif-display text-xl font-semibold uppercase tracking-tight text-stone-900 whitespace-nowrap shrink-0 text-left"
+            className="font-serif-display text-xl font-semibold uppercase tracking-tight text-white whitespace-nowrap shrink-0 text-left"
           >
-            Soullmon Gallery
+            soullmongallery
           </button>
 
           {/* Zone 2: Concise single-line text nav links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-stone-600">
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-stone-300">
             <button
               type="button"
               onClick={() => navigate('catalog')}
-              className={`whitespace-nowrap shrink-0 hover:text-stone-900 transition-colors ${
-                route === 'catalog' ? 'text-stone-900 underline underline-offset-8' : ''
+              className={`whitespace-nowrap shrink-0 hover:text-white transition-colors ${
+                route === 'catalog' ? 'text-white underline underline-offset-8' : ''
               }`}
             >
               Catalog
@@ -333,8 +356,8 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('auctions')}
-              className={`whitespace-nowrap shrink-0 hover:text-stone-900 transition-colors ${
-                route === 'auctions' ? 'text-stone-900 underline underline-offset-8' : ''
+              className={`whitespace-nowrap shrink-0 hover:text-white transition-colors ${
+                route === 'auctions' ? 'text-white underline underline-offset-8' : ''
               }`}
             >
               Live Auctions
@@ -342,8 +365,8 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('archive')}
-              className={`whitespace-nowrap shrink-0 hover:text-stone-900 transition-colors ${
-                route === 'archive' ? 'text-stone-900 underline underline-offset-8' : ''
+              className={`whitespace-nowrap shrink-0 hover:text-white transition-colors ${
+                route === 'archive' ? 'text-white underline underline-offset-8' : ''
               }`}
             >
               Archive
@@ -351,26 +374,17 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('collectors')}
-              className={`whitespace-nowrap shrink-0 hover:text-stone-900 transition-colors ${
-                route === 'collectors' ? 'text-stone-900 underline underline-offset-8' : ''
+              className={`whitespace-nowrap shrink-0 hover:text-white transition-colors ${
+                route === 'collectors' ? 'text-white underline underline-offset-8' : ''
               }`}
             >
               Collectors
             </button>
             <button
               type="button"
-              onClick={() => navigate('museum')}
-              className={`whitespace-nowrap shrink-0 hover:text-stone-900 transition-colors ${
-                route === 'museum' ? 'text-stone-900 underline underline-offset-8' : ''
-              }`}
-            >
-              3D Museum
-            </button>
-            <button
-              type="button"
               onClick={() => navigate('portal')}
-              className={`whitespace-nowrap shrink-0 hover:text-stone-900 transition-colors ${
-                route === 'portal' ? 'text-stone-900 underline underline-offset-8' : ''
+              className={`whitespace-nowrap shrink-0 hover:text-white transition-colors ${
+                route === 'portal' ? 'text-white underline underline-offset-8' : ''
               }`}
             >
               Orders & COA{unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}
@@ -386,12 +400,12 @@ export const App: React.FC = () => {
                 setCartDrawerOpen(true);
               }}
               aria-label="Open acquisition cart"
-              className="relative inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-stone-300 text-stone-800 hover:bg-stone-100 transition-colors whitespace-nowrap shrink-0"
+              className="relative inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-white/25 text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
             >
               <ShoppingBag className="w-4 h-4" />
               <span className="hidden sm:inline">Cart</span>
               {cartArtworks.length > 0 && (
-                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-[#1E3A8A] text-white text-[10px] font-semibold tabular-nums">
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-[#0077B6] text-white text-[10px] font-semibold tabular-nums">
                   {cartArtworks.length}
                 </span>
               )}
@@ -404,7 +418,7 @@ export const App: React.FC = () => {
                   setBuyerToken(null);
                   setBuyerUser(null);
                 }}
-                className="hidden md:inline-flex items-center px-4 py-2 text-xs font-medium border border-stone-300 text-stone-800 hover:bg-stone-100 transition-colors whitespace-nowrap shrink-0"
+                className="hidden md:inline-flex items-center px-4 py-2 text-xs font-medium border border-white/25 text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
               >
                 {buyerUser.name} · Sign Out
               </button>
@@ -416,7 +430,7 @@ export const App: React.FC = () => {
                   setAuthPromptNotice('');
                   setAuthModalOpen(true);
                 }}
-                className="hidden md:inline-flex items-center px-4 py-2 text-xs font-medium text-white bg-[#1C1917] hover:bg-[#1E3A8A] transition-colors whitespace-nowrap shrink-0"
+                className="hidden md:inline-flex items-center px-4 py-2 text-xs font-semibold btn-soullmon-gradient whitespace-nowrap shrink-0"
               >
                 Collector Sign In
               </button>
@@ -426,7 +440,7 @@ export const App: React.FC = () => {
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label="Navigation menu"
-              className="md:hidden p-2 text-stone-800"
+              className="md:hidden p-2 text-white"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -435,13 +449,12 @@ export const App: React.FC = () => {
 
         {/* Mobile Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden border-t border-stone-200 bg-white px-6 py-4 space-y-3 text-sm">
+          <div className="md:hidden border-t border-white/10 bg-black px-6 py-4 space-y-3 text-sm text-white">
             {[
               { id: 'catalog' as const, label: 'Catalog' },
               { id: 'auctions' as const, label: 'Live Auctions' },
               { id: 'archive' as const, label: 'Archive' },
               { id: 'collectors' as const, label: 'Collectors' },
-              { id: 'museum' as const, label: '3D Museum' },
               {
                 id: 'portal' as const,
                 label: `Orders & COA${unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}`,
@@ -451,19 +464,19 @@ export const App: React.FC = () => {
                 type="button"
                 key={item.id}
                 onClick={() => navigate(item.id)}
-                className="block w-full text-left py-1.5 font-medium text-stone-800"
+                className="block w-full text-left py-1.5 font-medium text-stone-200 hover:text-white"
               >
                 {item.label}
               </button>
             ))}
-            <div className="pt-2 border-t border-stone-100 space-y-2">
+            <div className="pt-2 border-t border-white/10 space-y-2">
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
                   setCartDrawerOpen(true);
                 }}
-                className="w-full border border-stone-300 py-2 text-xs font-medium flex items-center justify-center gap-2"
+                className="w-full border border-white/25 text-white py-2 text-xs font-medium flex items-center justify-center gap-2"
               >
                 <ShoppingBag className="w-3.5 h-3.5" />
                 Cart ({cartArtworks.length})
@@ -476,7 +489,7 @@ export const App: React.FC = () => {
                     setBuyerUser(null);
                     setMobileMenuOpen(false);
                   }}
-                  className="w-full border border-stone-300 py-2 text-xs font-medium"
+                  className="w-full border border-white/25 text-white py-2 text-xs font-medium"
                 >
                   Sign Out ({buyerUser.name})
                 </button>
@@ -489,7 +502,7 @@ export const App: React.FC = () => {
                     setAuthModalOpen(true);
                     setMobileMenuOpen(false);
                   }}
-                  className="w-full bg-[#1C1917] text-white py-2.5 text-xs font-semibold uppercase tracking-wider"
+                  className="w-full btn-soullmon-gradient py-2.5 text-xs font-semibold uppercase tracking-wider"
                 >
                   Collector Sign In
                 </button>
@@ -497,6 +510,19 @@ export const App: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* Scroll Progress Gradient Bar Matching Button Palette */}
+        <div
+          aria-hidden="true"
+          className={`absolute left-0 right-0 bottom-0 h-[3px] bg-white/10 pointer-events-none transition-opacity duration-300 ${
+            isScrolled ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          <div
+            className="h-full nav-scroll-gradient transition-[width] duration-75 ease-out"
+            style={{ width: `${scrollProgress}%` }}
+          />
+        </div>
       </header>
 
       {/* Main Content */}
@@ -530,7 +556,6 @@ export const App: React.FC = () => {
                 onAddToCart={handleAddToCart}
                 onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
                 onJumpToLiveAuctions={() => navigate('auctions')}
-                onExploreMuseum={() => navigate('museum')}
               />
             )}
 
@@ -559,16 +584,6 @@ export const App: React.FC = () => {
                 collectors={bootstrap.collectors || []}
                 artworks={bootstrap.artworks}
                 onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
-              />
-            )}
-
-            {route === 'museum' && (
-              <Museum3DView
-                artworks={bootstrap.artworks}
-                auctions={bootstrap.auctions}
-                settings={bootstrap.settings}
-                onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
-                onBackToCatalog={() => navigate('catalog')}
               />
             )}
 
@@ -608,22 +623,20 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {/* Clean Minimal Footer (hidden inside immersive 3D museum room) */}
-      {route !== 'museum' && (
-        <footer className="no-print border-t border-stone-200 bg-white mt-auto">
-          <div className="max-w-[1380px] mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500">
-            <span>© 2026 SOULLMON GALLERY · SOUTH JAKARTA</span>
-            <div className="flex items-center gap-6">
-              <button type="button" onClick={() => navigate('auctions')} className="hover:text-stone-900">
-                Auction Rules
-              </button>
-              <button type="button" onClick={() => navigate('portal')} className="hover:text-stone-900">
-                Verify COA
-              </button>
-            </div>
+      {/* Clean Minimal Footer */}
+      <footer className="no-print border-t border-stone-200 bg-white mt-auto">
+        <div className="max-w-[1380px] mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500">
+          <span>© 2026 soullmongallery · SOUTH JAKARTA</span>
+          <div className="flex items-center gap-6">
+            <button type="button" onClick={() => navigate('auctions')} className="hover:text-stone-900">
+              Auction Rules
+            </button>
+            <button type="button" onClick={() => navigate('portal')} className="hover:text-stone-900">
+              Verify COA
+            </button>
           </div>
-        </footer>
-      )}
+        </div>
+      </footer>
 
       {/* Modals */}
       <ArtworkDetailModal

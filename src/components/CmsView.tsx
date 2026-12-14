@@ -15,6 +15,8 @@ import {
   RotateCcw,
   Tag,
   X,
+  Frame,
+  Pencil,
   FileText as FileDocIcon,
 } from 'lucide-react';
 import { api, setAdminToken, type AdminOverviewResponse } from '../api';
@@ -25,7 +27,9 @@ import {
   formatIdr,
   getCategoryLabel,
   getGalleryCategories,
+  getRoomWalls,
   resolveArtworkPreviewMode,
+  resolveWallImageUrl,
 } from '../assets';
 import type {
   AdminPermission,
@@ -39,6 +43,7 @@ import type {
   Order,
   ProvenanceEntry,
   ResolvedPreviewMode,
+  RoomWallPreset,
   SystemSettings,
 } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
@@ -102,7 +107,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
     previewMode: 'auto' as ArtworkPreviewMode,
     previewImageUrl: '',
     previewSettings: {
-      defaultWallPreset: 'living_room',
+      defaultWallPreset: 'museum',
       defaultPedestalPreset: 'pedestal',
       defaultWallWidthCm: 340,
       defaultSurfaceWidthCm: 140,
@@ -110,10 +115,6 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
       allowCustomUpload: true,
       allowDimensionControls: true,
       allowFrameSelection: true,
-      museumSizeMode: 'auto_image',
-      museumScale: 1,
-      museumWidthCm: 120,
-      museumHeightCm: 120,
     } as ArtworkPreviewSettings,
     featured: false,
   });
@@ -124,12 +125,26 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
   const [coaUploading, setCoaUploading] = useState(false);
   const [previewImgUploading, setPreviewImgUploading] = useState(false);
 
-  // Category & Featured filters
+  // Category, Room Wall & Featured filters
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryMode, setNewCategoryMode] = useState<ResolvedPreviewMode>('room');
   const [confirmDeleteCategoryId, setConfirmDeleteCategoryId] = useState<string | null>(null);
   const [confirmDeleteArtworkId, setConfirmDeleteArtworkId] = useState<string | null>(null);
   const [catalogFilter, setCatalogFilter] = useState<'all' | 'featured'>('all');
+
+  // Room Wall preset manager state
+  const [newWallForm, setNewWallForm] = useState({
+    label: '',
+    imageUrl: '',
+    defaultWidthCm: 340,
+    defaultX: 50,
+    defaultY: 36,
+  });
+  const [wallUploading, setWallUploading] = useState(false);
+  const [editingWallId, setEditingWallId] = useState<string | null>(null);
+  const [editWallDraft, setEditWallDraft] = useState<RoomWallPreset | null>(null);
+  const [editWallUploading, setEditWallUploading] = useState(false);
+  const [confirmDeleteWallId, setConfirmDeleteWallId] = useState<string | null>(null);
 
   // New Auction form state
   const [auctionForm, setAuctionForm] = useState({
@@ -288,7 +303,10 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
       previewMode: art.previewMode || 'auto',
       previewImageUrl: art.previewImageUrl || '',
       previewSettings: {
-        defaultWallPreset: ps?.defaultWallPreset || 'living_room',
+        defaultWallPreset:
+          ps?.defaultWallPreset ||
+          getRoomWalls(overview?.settings)[0]?.id ||
+          'museum',
         defaultPedestalPreset: ps?.defaultPedestalPreset || 'pedestal',
         defaultWallWidthCm: ps?.defaultWallWidthCm ?? 340,
         defaultSurfaceWidthCm:
@@ -297,10 +315,6 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
         allowCustomUpload: ps?.allowCustomUpload ?? true,
         allowDimensionControls: ps?.allowDimensionControls ?? true,
         allowFrameSelection: ps?.allowFrameSelection ?? true,
-        museumSizeMode: ps?.museumSizeMode || 'auto_image',
-        museumScale: ps?.museumScale ?? 1,
-        museumWidthCm: ps?.museumWidthCm ?? art.dimensions.widthCm,
-        museumHeightCm: ps?.museumHeightCm ?? art.dimensions.heightCm,
       },
       featured: art.featured,
     });
@@ -452,6 +466,121 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
     }
   };
 
+  const uploadWallImageFile = async (file: File): Promise<string> => {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') resolve(reader.result);
+        else reject(new Error('Failed to read wall image file.'));
+      };
+      reader.onerror = () => reject(new Error('Failed to read wall image file.'));
+      reader.readAsDataURL(file);
+    });
+    const res = await api.adminUploadPreviewImage({
+      fileName: file.name,
+      mimeType: file.type,
+      base64Data: dataUrl,
+    });
+    return res.imageUrl;
+  };
+
+  const handleNewWallImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCmsError('');
+    setWallUploading(true);
+    try {
+      const imageUrl = await uploadWallImageFile(file);
+      setNewWallForm((prev) => ({ ...prev, imageUrl }));
+      setCmsFeedback('Wall photo uploaded. Enter a name and click Add Wall to publish it.');
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to upload wall photo.');
+    } finally {
+      setWallUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleEditWallImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCmsError('');
+    setEditWallUploading(true);
+    try {
+      const imageUrl = await uploadWallImageFile(file);
+      setEditWallDraft((prev) => (prev ? { ...prev, imageUrl } : prev));
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to upload wall photo.');
+    } finally {
+      setEditWallUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleCreateWall = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newWallForm.label.trim() || !newWallForm.imageUrl.trim()) {
+      setCmsError('Wall label and image (uploaded or URL) are required.');
+      return;
+    }
+    setCmsError('');
+    try {
+      await api.adminCreateWall({
+        label: newWallForm.label.trim(),
+        imageUrl: newWallForm.imageUrl.trim(),
+        defaultWidthCm: newWallForm.defaultWidthCm,
+        defaultX: newWallForm.defaultX,
+        defaultY: newWallForm.defaultY,
+      });
+      const addedLabel = newWallForm.label.trim();
+      setNewWallForm({
+        label: '',
+        imageUrl: '',
+        defaultWidthCm: 340,
+        defaultX: 50,
+        defaultY: 36,
+      });
+      notifyAction(`Room wall "${addedLabel}" added.`);
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to add room wall.');
+    }
+  };
+
+  const handleSaveEditWall = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editWallDraft) return;
+    setCmsError('');
+    try {
+      await api.adminUpdateWall(editWallDraft.id, {
+        label: editWallDraft.label.trim(),
+        imageUrl: editWallDraft.imageUrl.trim(),
+        defaultWidthCm: editWallDraft.defaultWidthCm,
+        defaultX: editWallDraft.defaultX,
+        defaultY: editWallDraft.defaultY,
+      });
+      setEditingWallId(null);
+      setEditWallDraft(null);
+      notifyAction(`Room wall "${editWallDraft.label.trim()}" updated.`);
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to update room wall.');
+    }
+  };
+
+  const handleDeleteWall = async (wallId: string, wallLabel: string) => {
+    setCmsError('');
+    try {
+      await api.adminDeleteWall(wallId);
+      setConfirmDeleteWallId(null);
+      if (editingWallId === wallId) {
+        setEditingWallId(null);
+        setEditWallDraft(null);
+      }
+      notifyAction(`Room wall "${wallLabel}" deleted.`);
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to delete room wall.');
+    }
+  };
+
   const handleDeleteArtwork = async (art: Artwork) => {
     setCmsError('');
     try {
@@ -532,7 +661,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
             <h1 className="font-serif-display uppercase text-2xl font-semibold text-stone-900 mt-1">
               {!ownerConfigured
                 ? 'Activate Gallery Owner Account'
-                : 'Soullmon Gallery CMS Sign In'}
+                : 'soullmongallery CMS Sign In'}
             </h1>
             <p className="text-xs text-stone-600 mt-2 leading-relaxed">
               {!ownerConfigured
@@ -792,6 +921,329 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                     </button>
                   </form>
                 </section>
+
+                {/* Room Preview Wall Options Manager Card */}
+                {(() => {
+                  const roomWalls = getRoomWalls(overview.settings);
+                  return (
+                    <section className="bg-white border border-stone-200 p-6 space-y-5">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-3">
+                        <div>
+                          <h2 className="font-serif-display uppercase text-xl font-semibold text-stone-900 flex items-center gap-2">
+                            <Frame className="w-4 h-4 text-[#1E3A8A]" />
+                            Room Preview Wall Options
+                          </h2>
+                          <p className="text-xs text-stone-500 mt-0.5">
+                            Add, rename, replace photos, or remove the wall backdrops shown in the Room Preview modal.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {roomWalls.map((wall) => {
+                          const isEditing = editingWallId === wall.id && editWallDraft;
+                          return (
+                            <div
+                              key={wall.id}
+                              className="border border-stone-200 bg-[#FBF9F5] overflow-hidden flex flex-col"
+                            >
+                              <div className="aspect-video bg-[#EFECE5] relative overflow-hidden border-b border-stone-200">
+                                <img
+                                  src={resolveWallImageUrl(
+                                    isEditing ? editWallDraft.imageUrl : wall.imageUrl
+                                  )}
+                                  alt={wall.label}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                                <span
+                                  style={{
+                                    left: `${isEditing ? (editWallDraft.defaultX ?? 50) : (wall.defaultX ?? 50)}%`,
+                                    top: `${isEditing ? (editWallDraft.defaultY ?? 36) : (wall.defaultY ?? 36)}%`,
+                                  }}
+                                  className="absolute -translate-x-1/2 -translate-y-1/2 w-5 h-5 border-2 border-white bg-[#1E3A8A]/75 shadow-sm pointer-events-none"
+                                  title="Default artwork anchor"
+                                />
+                              </div>
+
+                              {isEditing ? (
+                                <form onSubmit={handleSaveEditWall} className="p-3 space-y-2.5 text-xs">
+                                  <div>
+                                    <label className="block text-[11px] text-stone-600 mb-0.5">
+                                      Wall Label
+                                    </label>
+                                    <input
+                                      type="text"
+                                      required
+                                      value={editWallDraft.label}
+                                      onChange={(e) =>
+                                        setEditWallDraft({ ...editWallDraft, label: e.target.value })
+                                      }
+                                      className="w-full border border-stone-300 bg-white px-2.5 py-1.5"
+                                    />
+                                  </div>
+                                  <div className="space-y-1">
+                                    <label className="block text-[11px] text-stone-600">
+                                      Wall Photo
+                                    </label>
+                                    <div className="flex gap-1.5">
+                                      <input
+                                        type="text"
+                                        required
+                                        value={editWallDraft.imageUrl}
+                                        onChange={(e) =>
+                                          setEditWallDraft({
+                                            ...editWallDraft,
+                                            imageUrl: e.target.value,
+                                          })
+                                        }
+                                        className="flex-1 min-w-0 border border-stone-300 bg-white px-2 py-1 text-[11px]"
+                                      />
+                                      <label className="inline-flex items-center gap-1 px-2 py-1 border border-stone-300 bg-white hover:bg-stone-50 cursor-pointer shrink-0 text-[11px]">
+                                        <Upload className="w-3 h-3" />
+                                        {editWallUploading ? '...' : 'Upload'}
+                                        <input
+                                          type="file"
+                                          accept="image/png,image/jpeg,image/webp"
+                                          disabled={editWallUploading}
+                                          onChange={handleEditWallImageUpload}
+                                          className="hidden"
+                                        />
+                                      </label>
+                                    </div>
+                                  </div>
+                                  <div className="grid grid-cols-3 gap-1.5">
+                                    <div>
+                                      <label className="block text-[10px] text-stone-500">
+                                        Width (cm)
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={120}
+                                        max={900}
+                                        value={editWallDraft.defaultWidthCm ?? 340}
+                                        onChange={(e) =>
+                                          setEditWallDraft({
+                                            ...editWallDraft,
+                                            defaultWidthCm: Number(e.target.value),
+                                          })
+                                        }
+                                        className="w-full border border-stone-300 bg-white px-2 py-1 tabular-nums"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] text-stone-500">
+                                        Anchor X%
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={14}
+                                        max={86}
+                                        value={editWallDraft.defaultX ?? 50}
+                                        onChange={(e) =>
+                                          setEditWallDraft({
+                                            ...editWallDraft,
+                                            defaultX: Number(e.target.value),
+                                          })
+                                        }
+                                        className="w-full border border-stone-300 bg-white px-2 py-1 tabular-nums"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] text-stone-500">
+                                        Anchor Y%
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={18}
+                                        max={78}
+                                        value={editWallDraft.defaultY ?? 36}
+                                        onChange={(e) =>
+                                          setEditWallDraft({
+                                            ...editWallDraft,
+                                            defaultY: Number(e.target.value),
+                                          })
+                                        }
+                                        className="w-full border border-stone-300 bg-white px-2 py-1 tabular-nums"
+                                      />
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center justify-end gap-2 pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingWallId(null);
+                                        setEditWallDraft(null);
+                                      }}
+                                      className="px-2.5 py-1 border border-stone-300 text-stone-600 hover:bg-stone-100"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="submit"
+                                      className="px-3 py-1 bg-[#1C1917] text-white font-semibold hover:bg-[#1E3A8A]"
+                                    >
+                                      Save Wall
+                                    </button>
+                                  </div>
+                                </form>
+                              ) : (
+                                <div className="p-3 flex-1 flex flex-col justify-between gap-2 text-xs">
+                                  <div>
+                                    <p className="font-semibold text-stone-900">{wall.label}</p>
+                                    <p className="text-[11px] text-stone-500 tabular-nums mt-0.5">
+                                      Wall {wall.defaultWidthCm ?? 340} cm · Anchor ({wall.defaultX ?? 50}%,{' '}
+                                      {wall.defaultY ?? 36}%)
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-stone-200">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingWallId(wall.id);
+                                        setEditWallDraft({ ...wall });
+                                        setConfirmDeleteWallId(null);
+                                      }}
+                                      className="inline-flex items-center gap-1 text-[11px] font-medium text-stone-700 hover:text-[#1E3A8A]"
+                                    >
+                                      <Pencil className="w-3 h-3" />
+                                      Edit
+                                    </button>
+                                    {roomWalls.length > 1 && (
+                                      confirmDeleteWallId === wall.id ? (
+                                        <span className="inline-flex items-center gap-1.5 text-[11px]">
+                                          <button
+                                            type="button"
+                                            onClick={() => handleDeleteWall(wall.id, wall.label)}
+                                            className="text-red-700 font-semibold hover:underline"
+                                          >
+                                            Confirm
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteWallId(null)}
+                                            className="text-stone-500 hover:text-stone-800"
+                                          >
+                                            Cancel
+                                          </button>
+                                        </span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteWallId(wall.id)}
+                                          className="inline-flex items-center gap-1 text-[11px] text-stone-400 hover:text-red-700"
+                                        >
+                                          <Trash2 className="w-3 h-3" />
+                                          Delete
+                                        </button>
+                                      )
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <form
+                        onSubmit={handleCreateWall}
+                        className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-3 border-t border-stone-100 text-xs items-end"
+                      >
+                        <div className="md:col-span-3">
+                          <label className="block text-stone-600 mb-1">New Wall Name</label>
+                          <input
+                            type="text"
+                            required
+                            value={newWallForm.label}
+                            onChange={(e) =>
+                              setNewWallForm({ ...newWallForm, label: e.target.value })
+                            }
+                            placeholder="e.g. Gallery Concrete"
+                            className="w-full border border-stone-300 bg-white px-3 py-2"
+                          />
+                        </div>
+                        <div className="md:col-span-4">
+                          <label className="block text-stone-600 mb-1">Wall Photo (Upload or URL)</label>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              required
+                              value={newWallForm.imageUrl}
+                              onChange={(e) =>
+                                setNewWallForm({ ...newWallForm, imageUrl: e.target.value })
+                              }
+                              placeholder="Upload or paste https://..."
+                              className="flex-1 min-w-0 border border-stone-300 bg-white px-2.5 py-2"
+                            />
+                            <label className="inline-flex items-center gap-1.5 px-3 py-2 border border-stone-300 bg-white text-stone-800 font-medium cursor-pointer hover:bg-stone-50 shrink-0">
+                              <Upload className="w-3.5 h-3.5" />
+                              {wallUploading ? 'Uploading...' : 'Upload'}
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                disabled={wallUploading}
+                                onChange={handleNewWallImageUpload}
+                                className="hidden"
+                              />
+                            </label>
+                          </div>
+                        </div>
+                        <div className="md:col-span-1">
+                          <label className="block text-stone-600 mb-1">Width (cm)</label>
+                          <input
+                            type="number"
+                            min={120}
+                            max={900}
+                            value={newWallForm.defaultWidthCm}
+                            onChange={(e) =>
+                              setNewWallForm({
+                                ...newWallForm,
+                                defaultWidthCm: Number(e.target.value),
+                              })
+                            }
+                            className="w-full border border-stone-300 bg-white px-2 py-2 tabular-nums"
+                          />
+                        </div>
+                        <div className="md:col-span-1">
+                          <label className="block text-stone-600 mb-1">X %</label>
+                          <input
+                            type="number"
+                            min={14}
+                            max={86}
+                            value={newWallForm.defaultX}
+                            onChange={(e) =>
+                              setNewWallForm({ ...newWallForm, defaultX: Number(e.target.value) })
+                            }
+                            className="w-full border border-stone-300 bg-white px-2 py-2 tabular-nums"
+                          />
+                        </div>
+                        <div className="md:col-span-1">
+                          <label className="block text-stone-600 mb-1">Y %</label>
+                          <input
+                            type="number"
+                            min={18}
+                            max={78}
+                            value={newWallForm.defaultY}
+                            onChange={(e) =>
+                              setNewWallForm({ ...newWallForm, defaultY: Number(e.target.value) })
+                            }
+                            className="w-full border border-stone-300 bg-white px-2 py-2 tabular-nums"
+                          />
+                        </div>
+                        <div className="md:col-span-2">
+                          <button
+                            type="submit"
+                            className="w-full bg-[#1C1917] text-white px-4 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] transition-colors inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Add Wall
+                          </button>
+                        </div>
+                      </form>
+                    </section>
+                  );
+                })()}
 
                 {/* Catalog & Artwork Manager */}
                 <div className="bg-white border border-stone-200 p-6 space-y-6">
@@ -1224,18 +1676,15 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                                 previewMode: 'auto',
                                 previewImageUrl: '',
                                 previewSettings: {
-                                  defaultWallPreset: 'living_room',
+                                  defaultWallPreset:
+                                    getRoomWalls(overview.settings)[0]?.id || 'museum',
                                   defaultPedestalPreset: 'pedestal',
-                                  defaultWallWidthCm: 340,
+                                  defaultWallWidthCm: 360,
                                   defaultSurfaceWidthCm: 140,
                                   defaultFrameTone: 'walnut',
                                   allowCustomUpload: true,
                                   allowDimensionControls: true,
                                   allowFrameSelection: true,
-                                  museumSizeMode: 'auto_image',
-                                  museumScale: 1,
-                                  museumWidthCm: artForm.widthCm || 120,
-                                  museumHeightCm: artForm.heightCm || 120,
                                 },
                               })
                             }
@@ -1262,7 +1711,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                                 Automatic — Follow Category Default ({getCategoryLabel(artForm.category)})
                               </option>
                               <option value="room">
-                                Wall Room Preview (Living Room / Bedroom / Museum)
+                                Wall Room Preview
                               </option>
                               <option value="pedestal">
                                 Display / Pedestal Preview (Sculptures, Bags, Collectibles)
@@ -1297,24 +1746,27 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                           <div>
                             <label className="block text-stone-600 mb-1">Default Wall Preset</label>
                             <select
-                              value={artForm.previewSettings.defaultWallPreset || 'living_room'}
+                              value={
+                                artForm.previewSettings.defaultWallPreset ||
+                                getRoomWalls(overview.settings)[0]?.id ||
+                                'museum'
+                              }
                               onChange={(e) =>
                                 setArtForm({
                                   ...artForm,
                                   previewSettings: {
                                     ...artForm.previewSettings,
-                                    defaultWallPreset: e.target.value as
-                                      | 'living_room'
-                                      | 'bedroom'
-                                      | 'museum',
+                                    defaultWallPreset: e.target.value,
                                   },
                                 })
                               }
                               className="w-full border border-stone-300 bg-white px-3 py-2"
                             >
-                              <option value="living_room">Living Room</option>
-                              <option value="bedroom">Bedroom</option>
-                              <option value="museum">Museum</option>
+                              {getRoomWalls(overview.settings).map((wall) => (
+                                <option key={wall.id} value={wall.id}>
+                                  {wall.label}
+                                </option>
+                              ))}
                             </select>
                           </div>
 
@@ -1380,113 +1832,6 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               }
                               className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
                             />
-                          </div>
-                        </div>
-
-                        {/* 3D Museum Sizing & Aspect Ratio Controls */}
-                        <div className="bg-white border border-stone-200 p-3.5 space-y-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-800">
-                              3D Museum Display Size & Proportions
-                            </p>
-                            <span className="text-[11px] text-stone-500">
-                              Adapts frame & pedestal dimensions inside the 3D Museum
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                            <div className="md:col-span-2">
-                              <label className="block text-stone-600 mb-1">3D Sizing Mode</label>
-                              <select
-                                value={artForm.previewSettings.museumSizeMode || 'auto_image'}
-                                onChange={(e) =>
-                                  setArtForm({
-                                    ...artForm,
-                                    previewSettings: {
-                                      ...artForm.previewSettings,
-                                      museumSizeMode: e.target.value as
-                                        | 'auto_image'
-                                        | 'physical'
-                                        | 'custom',
-                                    },
-                                  })
-                                }
-                                className="w-full border border-stone-300 bg-white px-3 py-2"
-                              >
-                                <option value="auto_image">
-                                  Auto — Match Uploaded Image Ratio
-                                </option>
-                                <option value="physical">
-                                  Physical Dimensions ({artForm.widthCm} × {artForm.heightCm} cm)
-                                </option>
-                                <option value="custom">Custom 3D Dimensions (cm)</option>
-                              </select>
-                            </div>
-
-                            <div>
-                              <label className="block text-stone-600 mb-1">
-                                3D Scale Multiplier (0.4x – 2.5x)
-                              </label>
-                              <input
-                                type="number"
-                                step="0.1"
-                                min={0.4}
-                                max={2.5}
-                                value={artForm.previewSettings.museumScale ?? 1}
-                                onChange={(e) =>
-                                  setArtForm({
-                                    ...artForm,
-                                    previewSettings: {
-                                      ...artForm.previewSettings,
-                                      museumScale: Number(e.target.value),
-                                    },
-                                  })
-                                }
-                                className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
-                              />
-                            </div>
-
-                            {artForm.previewSettings.museumSizeMode === 'custom' && (
-                              <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                  <label className="block text-stone-600 mb-1">3D Width (cm)</label>
-                                  <input
-                                    type="number"
-                                    min={30}
-                                    max={400}
-                                    value={artForm.previewSettings.museumWidthCm ?? artForm.widthCm}
-                                    onChange={(e) =>
-                                      setArtForm({
-                                        ...artForm,
-                                        previewSettings: {
-                                          ...artForm.previewSettings,
-                                          museumWidthCm: Number(e.target.value),
-                                        },
-                                      })
-                                    }
-                                    className="w-full border border-stone-300 bg-white px-2.5 py-2 tabular-nums"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-stone-600 mb-1">3D Height (cm)</label>
-                                  <input
-                                    type="number"
-                                    min={30}
-                                    max={320}
-                                    value={artForm.previewSettings.museumHeightCm ?? artForm.heightCm}
-                                    onChange={(e) =>
-                                      setArtForm({
-                                        ...artForm,
-                                        previewSettings: {
-                                          ...artForm.previewSettings,
-                                          museumHeightCm: Number(e.target.value),
-                                        },
-                                      })
-                                    }
-                                    className="w-full border border-stone-300 bg-white px-2.5 py-2 tabular-nums"
-                                  />
-                                </div>
-                              </div>
-                            )}
                           </div>
                         </div>
 

@@ -270,7 +270,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
             <div className="bg-[#FBF9F5] border border-stone-200 p-4 space-y-2 text-xs">
               <div className="flex items-center gap-1.5 text-emerald-800 font-semibold">
                 <CheckCircle2 className="w-4 h-4" />
-                Verified in Soullmon Gallery Archive
+                Verified in soullmongallery Archive
               </div>
               <p>
                 <strong>Artwork:</strong> {certResult.title} ({certResult.year})

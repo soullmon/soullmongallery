@@ -52,7 +52,7 @@ export const CollectorsView: React.FC<CollectorsViewProps> = ({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 sm:gap-6 border-b border-stone-200 pb-6 sm:pb-8">
         <div className="space-y-2 max-w-2xl">
           <p className="text-[11px] sm:text-xs uppercase tracking-widest text-stone-500">
-            Acquisition & Ownership Registry · Soullmon Gallery
+            Acquisition & Ownership Registry · soullmongallery
           </p>
           <h1 className="font-serif-display uppercase text-2xl sm:text-4xl font-semibold text-stone-900">
             Verified Collectors Registry

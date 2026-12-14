@@ -25,7 +25,9 @@ import {
   formatIdr,
   GALLERY_ASSETS,
   getCategoryLabel,
+  getRoomWalls,
   resolveArtworkPreviewMode,
+  resolveWallImageUrl,
 } from '../assets';
 import type {
   Artwork,
@@ -53,6 +55,23 @@ interface ArtworkDetailModalProps {
   onOpenCart?: () => void;
 }
 
+const FRAME_COLOR_PRESETS = [
+  { id: 'walnut', label: 'Dark Walnut', color: '#3A2618' },
+  { id: 'oak', label: 'Natural Oak', color: '#C8A97E' },
+  { id: 'black', label: 'Matte Black', color: '#1C1917' },
+  { id: 'white', label: 'Gallery White', color: '#F5F5F0' },
+  { id: 'gold', label: 'Antique Gold', color: '#B69145' },
+] as const;
+
+function resolveInitialFrameColor(tone?: 'walnut' | 'oak' | 'none'): {
+  enabled: boolean;
+  color: string;
+} {
+  if (tone === 'none') return { enabled: false, color: '#3A2618' };
+  if (tone === 'oak') return { enabled: true, color: '#C8A97E' };
+  return { enabled: true, color: '#3A2618' };
+}
+
 export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
   artwork,
   auction,
@@ -74,10 +93,10 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [zoomActive, setZoomActive] = useState(false);
   const [zoomOrigin, setZoomOrigin] = useState({ x: 50, y: 50 });
-  const [frameTone, setFrameTone] = useState<'oak' | 'walnut' | 'none'>('walnut');
-  const [wallPreset, setWallPreset] = useState<
-    'living_room' | 'bedroom' | 'museum' | 'custom_photo'
-  >('living_room');
+  const [frameEnabled, setFrameEnabled] = useState<boolean>(true);
+  const [frameColor, setFrameColor] = useState<string>('#3A2618');
+  const [frameWidthPx, setFrameWidthPx] = useState<number>(6);
+  const [wallPreset, setWallPreset] = useState<string>('museum');
   const [customWallPhoto, setCustomWallPhoto] = useState<string | null>(null);
   const [wallWidthCm, setWallWidthCm] = useState<number>(340);
   const [pedestalPreset, setPedestalPreset] = useState<
@@ -87,7 +106,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
   const [surfaceWidthCm, setSurfaceWidthCm] = useState<number>(140);
   const [pedestalPos, setPedestalPos] = useState<{ x: number; y: number }>({ x: 50, y: 53 });
   const [simWidthCm, setSimWidthCm] = useState<number>(100);
-  const [simHeightCm, setSimHeightCm] = useState<number>(100);
+  const [imageRatio, setImageRatio] = useState<number>(1);
   const [framePos, setFramePos] = useState<{ x: number; y: number }>({ x: 50, y: 34 });
 
   const [nowMs, setNowMs] = useState(() => Date.now() + serverOffsetMs);
@@ -105,20 +124,28 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
     setBidFeedback(null);
     if (artwork) {
       const ps = artwork.previewSettings;
-      const wPreset = ps?.defaultWallPreset || 'living_room';
+      const roomWalls = getRoomWalls(settings);
+      const initialWall =
+        roomWalls.find((w) => w.id === ps?.defaultWallPreset) || roomWalls[0];
       const pPreset = ps?.defaultPedestalPreset || 'pedestal';
-      setSimWidthCm(artwork.dimensions.widthCm);
-      setSimHeightCm(artwork.dimensions.heightCm);
-      setWallPreset(wPreset);
-      setWallWidthCm(ps?.defaultWallWidthCm || 340);
-      setFrameTone(ps?.defaultFrameTone || 'walnut');
-      setFramePos(
-        wPreset === 'bedroom'
-          ? { x: 61, y: 31 }
-          : wPreset === 'museum'
-            ? { x: 40, y: 42 }
-            : { x: 50, y: 34 }
-      );
+      const initialFrame = resolveInitialFrameColor(ps?.defaultFrameTone);
+      const fallbackRatio =
+        artwork.dimensions.widthCm > 0 && artwork.dimensions.heightCm > 0
+          ? artwork.dimensions.widthCm / artwork.dimensions.heightCm
+          : 1;
+
+      setSimWidthCm(artwork.dimensions.widthCm || 100);
+      setImageRatio(fallbackRatio);
+      setWallPreset(initialWall?.id || 'museum');
+      setCustomWallPhoto(null);
+      setWallWidthCm(ps?.defaultWallWidthCm || initialWall?.defaultWidthCm || 340);
+      setFrameEnabled(initialFrame.enabled);
+      setFrameColor(initialFrame.color);
+      setFrameWidthPx(initialFrame.enabled ? 6 : 0);
+      setFramePos({
+        x: initialWall?.defaultX ?? 50,
+        y: initialWall?.defaultY ?? 34,
+      });
       setPedestalPreset(pPreset);
       setPedestalPos(pPreset === 'pedestal' ? { x: 50, y: 53 } : { x: 50, y: 54 });
       setSurfaceWidthCm(
@@ -126,6 +153,25 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
       );
     }
   }, [artwork?.id]);
+
+  // Preload preview image natural aspect ratio so frame & dimensions follow image ratio automatically
+  const activeImage = artwork ? artwork.images[selectedImageIdx] || artwork.images[0] : '';
+  const previewImage = artwork ? artwork.previewImageUrl || activeImage : '';
+
+  useEffect(() => {
+    if (!previewImage) return;
+    let active = true;
+    const probe = new Image();
+    probe.onload = () => {
+      if (active && probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+        setImageRatio(probe.naturalWidth / probe.naturalHeight);
+      }
+    };
+    probe.src = previewImage;
+    return () => {
+      active = false;
+    };
+  }, [previewImage]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -145,8 +191,6 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
 
   if (!artwork) return null;
 
-  const activeImage = artwork.images[selectedImageIdx] || artwork.images[0];
-  const previewImage = artwork.previewImageUrl || activeImage;
   const minRequiredBid = auction
     ? auction.bidCount === 0
       ? auction.openingBid
@@ -172,19 +216,22 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
     : 0;
 
   const effectivePreviewMode = resolveArtworkPreviewMode(artwork, settings);
+  const roomWalls = getRoomWalls(settings);
+  const activeWall =
+    roomWalls.find((w) => w.id === wallPreset) || roomWalls[0];
   const allowCustomUpload = artwork.previewSettings?.allowCustomUpload !== false;
   const allowDimensionControls = artwork.previewSettings?.allowDimensionControls !== false;
   const allowFrameSelection = artwork.previewSettings?.allowFrameSelection !== false;
   const isInCart = cartIds.includes(artwork.id);
 
-  // Calculate artwork preview box dimensions proportionally from inputted cm dimensions & wall/display width
+  // Proportional dimensions locked strictly to natural image ratio
   const safeWallWidth = Math.max(120, wallWidthCm || 340);
   const safeSurfaceWidth = Math.max(60, surfaceWidthCm || 140);
   const safeArtWidth = Math.max(10, simWidthCm || artwork.dimensions.widthCm);
-  const safeArtHeight = Math.max(10, simHeightCm || artwork.dimensions.heightCm);
-  const pctWidth = Math.min(82, Math.max(6, (safeArtWidth / safeWallWidth) * 100));
+  const safeRatio = imageRatio > 0 ? imageRatio : 1;
+  const derivedHeightCm = Math.max(5, Math.round(safeArtWidth / safeRatio));
+  const pctWidth = Math.min(78, Math.max(8, (safeArtWidth / safeWallWidth) * 100));
   const pctObjectWidth = Math.min(62, Math.max(8, (safeArtWidth / safeSurfaceWidth) * 100));
-  const aspectRatio = safeArtWidth / safeArtHeight;
 
   const handleWallUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -291,37 +338,37 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/65 p-3 md:p-6">
-      <div className="bg-white border border-stone-200 w-full max-w-6xl max-h-[92vh] overflow-y-auto relative shadow-2xl grid grid-cols-1 lg:grid-cols-12">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2 sm:p-4 lg:p-6">
+      <div className="bg-white border border-stone-200 w-full max-w-5xl max-h-[92vh] lg:h-[85vh] overflow-y-auto lg:overflow-hidden relative shadow-2xl grid grid-cols-1 lg:grid-cols-12">
         <button
           onClick={onClose}
           aria-label="Close artwork details"
-          className="no-print fixed lg:absolute top-5 right-5 z-30 bg-white/95 border border-stone-200 text-stone-700 hover:text-stone-900 p-2"
+          className="no-print absolute top-2.5 right-2.5 z-30 bg-white/95 border border-stone-200 text-stone-700 hover:text-stone-900 p-1.5 shadow-sm"
         >
-          <X className="w-5 h-5" />
+          <X className="w-4 h-4" />
         </button>
 
         {/* Left Column: High-Res Zoom / Room View / COA */}
-        <div className="lg:col-span-7 bg-[#F5F2EB] border-b lg:border-b-0 lg:border-r border-stone-200 flex flex-col">
-          {/* View Mode Switcher */}
-          <div className="no-print flex items-center justify-between px-5 py-3.5 border-b border-stone-200 bg-white">
-            <div className="flex items-center gap-1 bg-[#F5F2EB] p-1">
+        <div className="lg:col-span-7 bg-[#F5F2EB] border-b lg:border-b-0 lg:border-r border-stone-200 flex flex-col lg:h-full lg:overflow-y-auto">
+          {/* Compact View Mode Switcher */}
+          <div className="no-print flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 pr-12 border-b border-stone-200 bg-white shrink-0">
+            <div className="flex items-center gap-1 bg-[#F5F2EB] p-1 overflow-x-auto max-w-full">
               <button
                 type="button"
                 onClick={() => setViewMode('gallery')}
-                className={`px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   viewMode === 'gallery'
                     ? 'bg-white text-stone-900 shadow-sm'
                     : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
-                Gallery & Detail Zoom
+                Gallery & Zoom
               </button>
               {effectivePreviewMode !== 'none' && (
                 <button
                   type="button"
                   onClick={() => setViewMode('preview')}
-                  className={`px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors inline-flex items-center gap-1.5 ${
+                  className={`px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5 ${
                     viewMode === 'preview'
                       ? 'bg-white text-stone-900 shadow-sm'
                       : 'text-stone-600 hover:text-stone-900'
@@ -343,14 +390,14 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
               <button
                 type="button"
                 onClick={() => setViewMode('coa')}
-                className={`px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors inline-flex items-center gap-1.5 ${
+                className={`px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5 ${
                   viewMode === 'coa'
                     ? 'bg-white text-stone-900 shadow-sm'
                     : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
                 <Award className="w-3.5 h-3.5" />
-                COA Certificate
+                COA
               </button>
             </div>
 
@@ -358,28 +405,28 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
               <button
                 type="button"
                 onClick={() => setZoomActive((z) => !z)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-700 hover:text-[#1E3A8A]"
+                className="hidden sm:inline-flex items-center gap-1 text-xs font-medium text-stone-700 hover:text-[#1E3A8A] whitespace-nowrap shrink-0"
               >
                 {zoomActive ? (
                   <>
-                    <ZoomOut className="w-4 h-4" /> Exit Zoom
+                    <ZoomOut className="w-3.5 h-3.5" /> Exit Zoom
                   </>
                 ) : (
                   <>
-                    <ZoomIn className="w-4 h-4" /> Detail Zoom (2.2×)
+                    <ZoomIn className="w-3.5 h-3.5" /> Zoom (2.2×)
                   </>
                 )}
               </button>
             )}
           </div>
 
-          {/* Main Viewport */}
+          {/* Gallery Viewport */}
           {viewMode === 'gallery' && (
             <div className="flex-1 flex flex-col">
               <div
                 onMouseMove={handleMouseMoveZoom}
                 onClick={() => setZoomActive((z) => !z)}
-                className={`relative h-[380px] md:h-[490px] overflow-hidden bg-[#EFECE5] ${
+                className={`relative h-[280px] sm:h-[360px] lg:flex-1 lg:min-h-[340px] overflow-hidden bg-[#EFECE5] ${
                   zoomActive ? 'cursor-zoom-out' : 'cursor-zoom-in'
                 }`}
               >
@@ -395,18 +442,18 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                         }
                       : undefined
                   }
-                  className="w-full h-full object-contain p-6 transition-transform duration-150"
+                  className="w-full h-full object-contain p-4 transition-transform duration-150"
                 />
               </div>
 
               {artwork.images.length > 1 && (
-                <div className="p-4 bg-white border-t border-stone-200 flex gap-3 overflow-x-auto">
+                <div className="p-2.5 bg-white border-t border-stone-200 flex gap-2 overflow-x-auto">
                   {artwork.images.map((img, i) => (
                     <button
                       type="button"
                       key={img + i}
                       onClick={() => setSelectedImageIdx(i)}
-                      className={`w-20 h-16 shrink-0 border-2 overflow-hidden ${
+                      className={`w-16 h-12 shrink-0 border-2 overflow-hidden ${
                         selectedImageIdx === i ? 'border-[#1E3A8A]' : 'border-transparent opacity-70 hover:opacity-100'
                       }`}
                     >
@@ -418,97 +465,94 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
             </div>
           )}
 
+          {/* Wall Room Preview — natural image ratio + proportional slider + custom frame color */}
           {viewMode === 'preview' && effectivePreviewMode === 'room' && (
-            <div className="flex-1 flex flex-col justify-between p-5 space-y-4">
+            <div className="p-3 sm:p-4 space-y-3">
               {/* Interactive Wall Viewport (click anywhere to position painting) */}
               <div
                 onClick={handleWallClickPosition}
                 title="Click anywhere on the wall to reposition the artwork"
                 className="relative w-full aspect-video overflow-hidden border border-stone-300 bg-[#EFECE5] cursor-crosshair select-none"
               >
-                {wallPreset === 'living_room' && (
-                  <img
-                    src={GALLERY_ASSETS.livingRoomWall}
-                    alt="Living Room Wall"
-                    referrerPolicy="no-referrer"
-                    draggable={false}
-                    className="w-full h-full object-cover pointer-events-none"
-                  />
-                )}
-                {wallPreset === 'bedroom' && (
-                  <img
-                    src={GALLERY_ASSETS.bedroomWall}
-                    alt="Bedroom Wall"
-                    referrerPolicy="no-referrer"
-                    draggable={false}
-                    className="w-full h-full object-cover pointer-events-none"
-                  />
-                )}
-                {wallPreset === 'museum' && (
-                  <img
-                    src={GALLERY_ASSETS.museumWall}
-                    alt="Museum Wall"
-                    referrerPolicy="no-referrer"
-                    draggable={false}
-                    className="w-full h-full object-cover pointer-events-none"
-                  />
-                )}
-                {wallPreset === 'custom_photo' && customWallPhoto && (
+                {wallPreset === 'custom_photo' && customWallPhoto ? (
                   <img
                     src={customWallPhoto}
                     alt="Client uploaded wall"
                     draggable={false}
                     className="w-full h-full object-cover pointer-events-none"
                   />
-                )}
-
-                {/* Proportional Artwork Overlay driven by exact cm width/height ratio */}
-                <div
-                  style={{
-                    width: `${pctWidth}%`,
-                    aspectRatio: `${aspectRatio}`,
-                    top: `${framePos.y}%`,
-                    left: `${framePos.x}%`,
-                    transform: 'translate(-50%, -50%)',
-                  }}
-                  className={`absolute shadow-[0_18px_38px_rgba(0,0,0,0.38)] transition-all duration-150 pointer-events-none ${
-                    frameTone === 'walnut'
-                      ? 'p-2 bg-[#3A2618] border border-[#23150C]'
-                      : frameTone === 'oak'
-                        ? 'p-2 bg-[#C8A97E] border border-[#9E7B4F]'
-                        : ''
-                  }`}
-                >
-                  <ArtworkImage
-                    src={previewImage}
-                    alt={`Room preview ${artwork.title}`}
-                    className="w-full h-full object-cover"
+                ) : activeWall ? (
+                  <img
+                    src={resolveWallImageUrl(activeWall.imageUrl)}
+                    alt={activeWall.label}
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    className="w-full h-full object-cover pointer-events-none"
                   />
-                </div>
+                ) : null}
 
-                <div className="absolute bottom-2 right-2 bg-black/65 text-white px-2.5 py-1 text-[10px] tabular-nums pointer-events-none">
-                  Ratio {safeArtWidth}×{safeArtHeight} cm · Wall {safeWallWidth} cm
+                {/* Frame hugs exact image natural aspect ratio and expands outward by frameWidthPx */}
+                {(() => {
+                  const activeFrameWidth = frameEnabled ? Math.max(0, frameWidthPx) : 0;
+                  const isFramed = frameEnabled && activeFrameWidth > 0;
+                  return (
+                    <div
+                      style={{
+                        width: isFramed
+                          ? `calc(${pctWidth}% + ${activeFrameWidth * 2}px)`
+                          : `${pctWidth}%`,
+                        top: `${framePos.y}%`,
+                        left: `${framePos.x}%`,
+                        transform: 'translate(-50%, -50%)',
+                        backgroundColor: isFramed ? frameColor : 'transparent',
+                        padding: isFramed ? `${activeFrameWidth}px` : '0px',
+                      }}
+                      className={`absolute shadow-[0_14px_30px_rgba(0,0,0,0.4)] transition-all duration-100 pointer-events-none ${
+                        isFramed ? 'border border-black/25' : ''
+                      }`}
+                    >
+                      <img
+                        src={previewImage}
+                        alt={`Room preview ${artwork.title}`}
+                        referrerPolicy="no-referrer"
+                        draggable={false}
+                        onLoad={(e) => {
+                          const el = e.currentTarget;
+                          if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                            setImageRatio(el.naturalWidth / el.naturalHeight);
+                          }
+                        }}
+                        className="w-full h-auto block"
+                      />
+                    </div>
+                  );
+                })()}
+
+                <div className="absolute bottom-2 right-2 bg-black/70 text-white px-2 py-0.5 text-[10px] tabular-nums pointer-events-none">
+                  {safeArtWidth} × {derivedHeightCm} cm
                 </div>
               </div>
 
-              {/* Wall Switcher, Client Upload & Dimension Ratio Controls */}
-              <div className="bg-white border border-stone-200 p-4 space-y-3.5 text-xs">
+              {/* Compact Room Controls */}
+              <div className="bg-white border border-stone-200 p-3 space-y-2.5 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-stone-600 font-medium mr-1">Wall:</span>
-                    {[
-                      { id: 'living_room' as const, label: 'Living Room', pos: { x: 50, y: 34 } },
-                      { id: 'bedroom' as const, label: 'Bedroom', pos: { x: 61, y: 31 } },
-                      { id: 'museum' as const, label: 'Museum', pos: { x: 40, y: 42 } },
-                    ].map((preset) => (
+                    <span className="text-stone-600 font-medium mr-0.5">Wall:</span>
+                    {roomWalls.map((preset) => (
                       <button
                         type="button"
                         key={preset.id}
                         onClick={() => {
                           setWallPreset(preset.id);
-                          setFramePos(preset.pos);
+                          setFramePos({
+                            x: preset.defaultX ?? 50,
+                            y: preset.defaultY ?? 36,
+                          });
+                          if (preset.defaultWidthCm) {
+                            setWallWidthCm(preset.defaultWidthCm);
+                          }
                         }}
-                        className={`px-3 py-1.5 border text-xs transition-colors ${
+                        className={`px-2.5 py-1 border text-[11px] transition-colors ${
                           wallPreset === preset.id
                             ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A] font-medium'
                             : 'border-stone-200 text-stone-600 hover:border-stone-400'
@@ -517,12 +561,25 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                         {preset.label}
                       </button>
                     ))}
+                    {customWallPhoto && (
+                      <button
+                        type="button"
+                        onClick={() => setWallPreset('custom_photo')}
+                        className={`px-2.5 py-1 border text-[11px] transition-colors ${
+                          wallPreset === 'custom_photo'
+                            ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A] font-medium'
+                            : 'border-stone-200 text-stone-600 hover:border-stone-400'
+                        }`}
+                      >
+                        Your Wall
+                      </button>
+                    )}
                   </div>
 
                   {allowCustomUpload && (
-                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#1C1917] text-stone-900 font-medium cursor-pointer hover:bg-stone-100">
-                      <Upload className="w-3.5 h-3.5" />
-                      Upload Your Wall Photo
+                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#1C1917] text-stone-900 text-[11px] font-medium cursor-pointer hover:bg-stone-100">
+                      <Upload className="w-3 h-3" />
+                      Upload Wall
                       <input
                         type="file"
                         accept="image/*"
@@ -533,107 +590,169 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                   )}
                 </div>
 
-                {allowDimensionControls && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-stone-100 items-end">
-                    <div>
-                      <label className="block text-[11px] text-stone-500 mb-1">
-                        Wall Width (cm)
-                      </label>
-                      <input
-                        type="number"
-                        min={120}
-                        max={800}
-                        value={wallWidthCm}
-                        onChange={(e) => setWallWidthCm(Number(e.target.value) || 340)}
-                        className="w-full border border-stone-300 px-2.5 py-1.5 tabular-nums text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-stone-500 mb-1">
-                        Frame Width (cm)
-                      </label>
-                      <input
-                        type="number"
-                        min={10}
-                        max={400}
-                        value={simWidthCm}
-                        onChange={(e) => setSimWidthCm(Number(e.target.value) || 10)}
-                        className="w-full border border-stone-300 px-2.5 py-1.5 tabular-nums text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-stone-500 mb-1">
-                        Frame Height (cm)
-                      </label>
-                      <input
-                        type="number"
-                        min={10}
-                        max={400}
-                        value={simHeightCm}
-                        onChange={(e) => setSimHeightCm(Number(e.target.value) || 10)}
-                        className="w-full border border-stone-300 px-2.5 py-1.5 tabular-nums text-xs"
-                      />
-                    </div>
-                    <div className="flex items-center gap-1.5">
+                {(allowDimensionControls || allowFrameSelection) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-2 border-t border-stone-100 items-center">
+                    {allowDimensionControls && (
+                      <div className={`${allowFrameSelection ? 'sm:col-span-5' : 'sm:col-span-10'} space-y-1`}>
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-stone-600 font-medium">Artwork Size</span>
+                          <span className="tabular-nums font-semibold text-stone-900">
+                            {safeArtWidth} × {derivedHeightCm} cm
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Artwork size slider"
+                          min={20}
+                          max={260}
+                          step={2}
+                          value={Math.min(260, Math.max(20, safeArtWidth))}
+                          onChange={(e) => setSimWidthCm(Number(e.target.value))}
+                          className="w-full accent-[#1E3A8A] cursor-pointer"
+                        />
+                      </div>
+                    )}
+
+                    {allowFrameSelection && (
+                      <div className={`${allowDimensionControls ? 'sm:col-span-5' : 'sm:col-span-10'} space-y-1`}>
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-stone-600 font-medium">Frame Size</span>
+                          <span className="tabular-nums font-semibold text-stone-900">
+                            {frameEnabled ? frameWidthPx : 0} px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Frame size slider"
+                          min={0}
+                          max={24}
+                          step={1}
+                          value={frameEnabled ? frameWidthPx : 0}
+                          onChange={(e) => {
+                            const next = Number(e.target.value);
+                            setFrameWidthPx(next);
+                            setFrameEnabled(next > 0);
+                          }}
+                          className="w-full accent-[#1C1917] cursor-pointer"
+                        />
+                      </div>
+                    )}
+
+                    <div className="sm:col-span-2">
                       <button
                         type="button"
                         onClick={() => {
-                          setSimWidthCm(artwork.dimensions.widthCm);
-                          setSimHeightCm(artwork.dimensions.heightCm);
-                          setWallWidthCm(artwork.previewSettings?.defaultWallWidthCm || 340);
-                          setFramePos(
-                            wallPreset === 'bedroom'
-                              ? { x: 61, y: 31 }
-                              : wallPreset === 'museum'
-                                ? { x: 40, y: 42 }
-                                : { x: 50, y: 34 }
+                          const targetWall =
+                            wallPreset === 'custom_photo'
+                              ? null
+                              : roomWalls.find((w) => w.id === wallPreset) || roomWalls[0];
+                          const initialFrame = resolveInitialFrameColor(
+                            artwork.previewSettings?.defaultFrameTone
                           );
+                          setSimWidthCm(artwork.dimensions.widthCm || 100);
+                          setWallWidthCm(
+                            artwork.previewSettings?.defaultWallWidthCm ||
+                              targetWall?.defaultWidthCm ||
+                              360
+                          );
+                          setFrameEnabled(initialFrame.enabled);
+                          setFrameColor(initialFrame.color);
+                          setFrameWidthPx(initialFrame.enabled ? 6 : 0);
+                          setFramePos({
+                            x: targetWall?.defaultX ?? 50,
+                            y: targetWall?.defaultY ?? 36,
+                          });
                         }}
-                        className="w-full inline-flex items-center justify-center gap-1 border border-stone-300 px-2.5 py-1.5 text-xs text-stone-700 hover:bg-stone-50"
+                        className="w-full inline-flex items-center justify-center gap-1 border border-stone-300 px-2 py-1.5 text-[11px] text-stone-700 hover:bg-stone-50"
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        Reset Ratio
+                        <RotateCcw className="w-3 h-3" />
+                        Reset
                       </button>
                     </div>
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">
-                  {allowFrameSelection ? (
-                    <div className="flex items-center gap-2">
-                      <span className="text-stone-600">Frame:</span>
-                      {(['walnut', 'oak', 'none'] as const).map((tone) => (
+                {allowFrameSelection && (
+                  <div className="pt-2 border-t border-stone-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] text-stone-600 font-medium">Frame Color:</span>
                         <button
                           type="button"
-                          key={tone}
-                          onClick={() => setFrameTone(tone)}
-                          className={`px-2.5 py-1 border text-xs ${
-                            frameTone === tone
+                          onClick={() => setFrameEnabled(false)}
+                          className={`px-2 py-1 border text-[11px] transition-colors ${
+                            !frameEnabled || frameWidthPx === 0
                               ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A] font-medium'
-                              : 'border-stone-200 text-stone-600'
+                              : 'border-stone-200 text-stone-600 hover:border-stone-400'
                           }`}
                         >
-                          {tone === 'walnut'
-                            ? 'Dark Walnut'
-                            : tone === 'oak'
-                              ? 'Natural Oak'
-                              : 'Unframed'}
+                          Unframed
                         </button>
-                      ))}
+
+                        <div className="flex items-center gap-1.5">
+                          {FRAME_COLOR_PRESETS.map((preset) => {
+                            const isSelected =
+                              frameEnabled &&
+                              frameWidthPx > 0 &&
+                              frameColor.toLowerCase() === preset.color.toLowerCase();
+                            return (
+                              <button
+                                type="button"
+                                key={preset.id}
+                                title={preset.label}
+                                aria-label={`Frame color ${preset.label}`}
+                                onClick={() => {
+                                  setFrameEnabled(true);
+                                  if (frameWidthPx === 0) setFrameWidthPx(6);
+                                  setFrameColor(preset.color);
+                                }}
+                                style={{ backgroundColor: preset.color }}
+                                className={`w-6 h-6 border transition-transform ${
+                                  isSelected
+                                    ? 'border-[#1E3A8A] ring-2 ring-[#1E3A8A] ring-offset-1 scale-105'
+                                    : 'border-stone-300 hover:scale-105'
+                                }`}
+                              />
+                            );
+                          })}
+
+                          <label
+                            title="Choose custom frame color"
+                            className={`inline-flex items-center gap-1.5 pl-1.5 pr-2 py-0.5 border text-[11px] cursor-pointer ${
+                              frameEnabled && frameWidthPx > 0
+                                ? 'border-stone-300 text-stone-700 hover:border-stone-500'
+                                : 'border-stone-200 text-stone-500'
+                            }`}
+                          >
+                            <input
+                              type="color"
+                              aria-label="Custom frame color picker"
+                              value={frameColor}
+                              onChange={(e) => {
+                                setFrameEnabled(true);
+                                if (frameWidthPx === 0) setFrameWidthPx(6);
+                                setFrameColor(e.target.value);
+                              }}
+                              className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer"
+                            />
+                            <span>Custom</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      <span className="text-[11px] text-stone-500">
+                        Click wall to move artwork.
+                      </span>
                     </div>
-                  ) : (
-                    <span className="text-[11px] text-stone-500">Curated studio presentation</span>
-                  )}
-                  <span className="text-[11px] text-stone-500">
-                    Click anywhere on the wall to reposition the painting.
-                  </span>
-                </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
 
+          {/* Pedestal Display Preview — proportional size slider locked to natural image ratio */}
           {viewMode === 'preview' && effectivePreviewMode === 'pedestal' && (
-            <div className="flex-1 flex flex-col justify-between p-5 space-y-4">
+            <div className="p-3 sm:p-4 space-y-3">
               {/* Interactive Pedestal / Tabletop Showcase Viewport */}
               <div
                 onClick={handleSurfaceClickPosition}
@@ -680,33 +799,37 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                 <div
                   style={{
                     width: `${pctObjectWidth}%`,
-                    aspectRatio: `${aspectRatio}`,
                     top: `${pedestalPos.y}%`,
                     left: `${pedestalPos.x}%`,
                     transform: 'translate(-50%, -100%)',
                   }}
-                  className="absolute transition-all duration-150 pointer-events-none flex items-end justify-center"
+                  className="absolute transition-all duration-100 pointer-events-none flex items-end justify-center drop-shadow-[0_12px_20px_rgba(0,0,0,0.45)]"
                 >
-                  <div className="w-full h-full relative drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)]">
-                    <ArtworkImage
-                      src={previewImage}
-                      alt={`Display preview ${artwork.title}`}
-                      className="w-full h-full object-contain"
-                    />
-                  </div>
+                  <img
+                    src={previewImage}
+                    alt={`Display preview ${artwork.title}`}
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    onLoad={(e) => {
+                      const el = e.currentTarget;
+                      if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                        setImageRatio(el.naturalWidth / el.naturalHeight);
+                      }
+                    }}
+                    className="w-full h-auto block"
+                  />
                 </div>
 
-                <div className="absolute bottom-2 right-2 bg-black/65 text-white px-2.5 py-1 text-[10px] tabular-nums pointer-events-none">
-                  Object {safeArtWidth}×{safeArtHeight}×{artwork.dimensions.depthCm} cm · Surface{' '}
-                  {safeSurfaceWidth} cm
+                <div className="absolute bottom-2 right-2 bg-black/70 text-white px-2 py-0.5 text-[10px] tabular-nums pointer-events-none">
+                  Object {safeArtWidth} × {derivedHeightCm} cm · Surface {safeSurfaceWidth} cm
                 </div>
               </div>
 
-              {/* Pedestal / Surface Switcher & Dimension Controls */}
-              <div className="bg-white border border-stone-200 p-4 space-y-3.5 text-xs">
+              {/* Compact Pedestal Controls */}
+              <div className="bg-white border border-stone-200 p-3 space-y-2.5 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-stone-600 font-medium mr-1">Display:</span>
+                    <span className="text-stone-600 font-medium mr-0.5">Display:</span>
                     {[
                       { id: 'pedestal' as const, label: 'Gallery Pedestal', pos: { x: 50, y: 53 } },
                       { id: 'table' as const, label: 'Collector Table', pos: { x: 50, y: 54 } },
@@ -719,7 +842,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                           setPedestalPreset(preset.id);
                           setPedestalPos(preset.pos);
                         }}
-                        className={`px-3 py-1.5 border text-xs transition-colors ${
+                        className={`px-2.5 py-1 border text-[11px] transition-colors ${
                           pedestalPreset === preset.id
                             ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A] font-medium'
                             : 'border-stone-200 text-stone-600 hover:border-stone-400'
@@ -731,9 +854,9 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                   </div>
 
                   {allowCustomUpload && (
-                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#1C1917] text-stone-900 font-medium cursor-pointer hover:bg-stone-100">
-                      <Upload className="w-3.5 h-3.5" />
-                      Upload Your Surface Photo
+                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#1C1917] text-stone-900 text-[11px] font-medium cursor-pointer hover:bg-stone-100">
+                      <Upload className="w-3 h-3" />
+                      Upload Surface
                       <input
                         type="file"
                         accept="image/*"
@@ -745,52 +868,50 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                 </div>
 
                 {allowDimensionControls && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-stone-100 items-end">
-                    <div>
-                      <label className="block text-[11px] text-stone-500 mb-1">
-                        Surface Width (cm)
-                      </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-2 border-t border-stone-100 items-center">
+                    <div className="sm:col-span-5 space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-stone-600 font-medium">Object Size</span>
+                        <span className="tabular-nums font-semibold text-stone-900">
+                          {safeArtWidth} × {derivedHeightCm} cm
+                        </span>
+                      </div>
                       <input
-                        type="number"
-                        min={60}
-                        max={400}
-                        value={surfaceWidthCm}
-                        onChange={(e) => setSurfaceWidthCm(Number(e.target.value) || 140)}
-                        className="w-full border border-stone-300 px-2.5 py-1.5 tabular-nums text-xs"
+                        type="range"
+                        aria-label="Object size slider"
+                        min={10}
+                        max={200}
+                        step={2}
+                        value={Math.min(200, Math.max(10, safeArtWidth))}
+                        onChange={(e) => setSimWidthCm(Number(e.target.value))}
+                        className="w-full accent-[#1E3A8A] cursor-pointer"
                       />
                     </div>
-                    <div>
-                      <label className="block text-[11px] text-stone-500 mb-1">
-                        Object Width (cm)
-                      </label>
+
+                    <div className="sm:col-span-5 space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-stone-600 font-medium">Surface Width</span>
+                        <span className="tabular-nums font-semibold text-stone-900">
+                          {safeSurfaceWidth} cm
+                        </span>
+                      </div>
                       <input
-                        type="number"
-                        min={5}
-                        max={300}
-                        value={simWidthCm}
-                        onChange={(e) => setSimWidthCm(Number(e.target.value) || 10)}
-                        className="w-full border border-stone-300 px-2.5 py-1.5 tabular-nums text-xs"
+                        type="range"
+                        aria-label="Surface width slider"
+                        min={80}
+                        max={360}
+                        step={10}
+                        value={Math.min(360, Math.max(80, safeSurfaceWidth))}
+                        onChange={(e) => setSurfaceWidthCm(Number(e.target.value))}
+                        className="w-full accent-[#1C1917] cursor-pointer"
                       />
                     </div>
-                    <div>
-                      <label className="block text-[11px] text-stone-500 mb-1">
-                        Object Height (cm)
-                      </label>
-                      <input
-                        type="number"
-                        min={5}
-                        max={300}
-                        value={simHeightCm}
-                        onChange={(e) => setSimHeightCm(Number(e.target.value) || 10)}
-                        className="w-full border border-stone-300 px-2.5 py-1.5 tabular-nums text-xs"
-                      />
-                    </div>
-                    <div className="flex items-center gap-1.5">
+
+                    <div className="sm:col-span-2">
                       <button
                         type="button"
                         onClick={() => {
-                          setSimWidthCm(artwork.dimensions.widthCm);
-                          setSimHeightCm(artwork.dimensions.heightCm);
+                          setSimWidthCm(artwork.dimensions.widthCm || 40);
                           setSurfaceWidthCm(
                             artwork.previewSettings?.defaultSurfaceWidthCm ||
                               Math.max(120, Math.round(artwork.dimensions.widthCm * 3.5))
@@ -801,30 +922,31 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                               : { x: 50, y: 54 }
                           );
                         }}
-                        className="w-full inline-flex items-center justify-center gap-1 border border-stone-300 px-2.5 py-1.5 text-xs text-stone-700 hover:bg-stone-50"
+                        className="w-full inline-flex items-center justify-center gap-1 border border-stone-300 px-2 py-1.5 text-[11px] text-stone-700 hover:bg-stone-50"
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        Reset Scale
+                        <RotateCcw className="w-3 h-3" />
+                        Reset
                       </button>
                     </div>
                   </div>
                 )}
 
                 <p className="text-[11px] text-stone-500 pt-1 border-t border-stone-100">
-                  Click on the pedestal or tabletop area to reposition sculptures, bags, or collectible objects.
+                  Click on the pedestal or tabletop area to reposition the object.
                 </p>
               </div>
             </div>
           )}
 
+          {/* COA View */}
           {viewMode === 'coa' && (
             <div
               onContextMenu={(e) => e.preventDefault()}
-              className="flex-1 p-5 md:p-7 flex flex-col items-center justify-center select-none"
+              className="flex-1 p-4 sm:p-6 flex flex-col items-center justify-center select-none"
             >
               {artwork.coa.documentUrl ? (
-                <div className="w-full max-w-xl bg-white border border-stone-300 shadow-sm overflow-hidden">
-                  <div className="flex items-center justify-between px-4 py-3 border-b border-stone-200 bg-[#FBF9F5]">
+                <div className="w-full max-w-lg bg-white border border-stone-300 shadow-sm overflow-hidden">
+                  <div className="flex items-center justify-between px-4 py-2.5 border-b border-stone-200 bg-[#FBF9F5]">
                     <div>
                       <p className="text-[10px] uppercase tracking-widest text-stone-500">
                         Official Certificate of Authenticity
@@ -849,61 +971,59 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                         <iframe
                           src={`${artwork.coa.documentUrl}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
                           title={`Certificate of Authenticity ${artwork.coa.certificateNo}`}
-                          className="w-full h-[440px] border-0 bg-white"
+                          className="w-full h-[380px] border-0 bg-white"
                         />
-                        {/* Protective top strip blocking browser PDF floating toolbar */}
                         <div
                           onContextMenu={(e) => e.preventDefault()}
                           className="absolute top-0 inset-x-0 h-11 z-10 bg-transparent"
                         />
                       </>
                     ) : (
-                      <div className="relative flex items-center justify-center p-4 min-h-[340px]">
+                      <div className="relative flex items-center justify-center p-4 min-h-[280px]">
                         <img
                           src={artwork.coa.documentUrl}
                           alt={`Certificate of Authenticity ${artwork.title}`}
                           draggable={false}
                           referrerPolicy="no-referrer"
                           onContextMenu={(e) => e.preventDefault()}
-                          className="w-full max-h-[430px] object-contain pointer-events-none select-none"
+                          className="w-full max-h-[360px] object-contain pointer-events-none select-none"
                         />
-                        {/* Transparent shield blocking right-click save & drag */}
                         <div
                           onContextMenu={(e) => e.preventDefault()}
                           className="absolute inset-0 z-10 flex items-end justify-end p-3 pointer-events-auto"
                         >
                           <span className="bg-black/55 text-white/90 text-[10px] px-2 py-0.5 tracking-wider">
-                            SOULLMON GALLERY · PROTECTED ARCHIVE
+                            SOULLMONGALLERY · PROTECTED ARCHIVE
                           </span>
                         </div>
                       </div>
                     )}
                   </div>
 
-                  <div className="px-4 py-3 border-t border-stone-200 bg-white flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600">
+                  <div className="px-4 py-2.5 border-t border-stone-200 bg-white flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600">
                     <span>
                       Signed by: <strong className="text-stone-900">{artwork.coa.signedBy}</strong> ({artwork.coa.issuedDate})
                     </span>
                     <span className="text-stone-500">
-                      Certificate document is view-only and cannot be downloaded.
+                      View-only archival document.
                     </span>
                   </div>
                 </div>
               ) : (
-                <div className="bg-white border border-stone-300 w-full max-w-lg p-8 shadow-sm space-y-6">
-                  <div className="flex items-start justify-between border-b border-stone-200 pb-4">
+                <div className="bg-white border border-stone-300 w-full max-w-md p-6 shadow-sm space-y-4">
+                  <div className="flex items-start justify-between border-b border-stone-200 pb-3">
                     <div>
-                      <p className="text-[11px] uppercase tracking-widest text-stone-500">
+                      <p className="text-[10px] uppercase tracking-widest text-stone-500">
                         Official Certificate of Authenticity
                       </p>
-                      <h3 className="font-serif-display uppercase text-2xl font-semibold text-stone-900 mt-1">
-                        SOULLMON GALLERY
+                      <h3 className="font-serif-display uppercase text-xl font-semibold text-stone-900 mt-0.5">
+                        soullmongallery
                       </h3>
                     </div>
-                    <Award className="w-8 h-8 text-[#9A3412]" strokeWidth={1.5} />
+                    <Award className="w-7 h-7 text-[#9A3412]" strokeWidth={1.5} />
                   </div>
 
-                  <dl className="grid grid-cols-2 gap-y-3 gap-x-4 text-xs">
+                  <dl className="grid grid-cols-2 gap-y-2.5 gap-x-4 text-xs">
                     <div>
                       <dt className="text-stone-500">Certificate No.</dt>
                       <dd className="font-semibold text-stone-900 mt-0.5">
@@ -936,10 +1056,10 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                     </div>
                   </dl>
 
-                  <div className="bg-[#FBF9F5] border border-stone-200 p-4 text-xs space-y-1.5">
+                  <div className="bg-[#FBF9F5] border border-stone-200 p-3 text-xs space-y-1">
                     <p className="font-medium text-stone-900">Archive Verification Hash</p>
-                    <p className="text-stone-700 break-all">{artwork.coa.verificationHash}</p>
-                    <p className="text-stone-600 pt-1">{artwork.coa.notes}</p>
+                    <p className="text-stone-700 break-all text-[11px]">{artwork.coa.verificationHash}</p>
+                    <p className="text-stone-600 pt-1 text-[11px]">{artwork.coa.notes}</p>
                   </div>
 
                   <div className="flex items-center justify-between pt-2 border-t border-stone-200 text-xs">
@@ -960,11 +1080,11 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
           )}
         </div>
 
-        {/* Right Column: Specifications, Provenance & Live Auction / Buy Panel */}
-        <div className="lg:col-span-5 p-6 md:p-8 flex flex-col justify-between space-y-6 bg-white">
-          <div className="space-y-6">
-            <div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
+        {/* Right Column: Compact Scrollable Specifications, Provenance & Live Auction / Buy Panel */}
+        <div className="lg:col-span-5 p-4 sm:p-6 flex flex-col justify-between space-y-4 bg-white lg:h-full lg:overflow-y-auto">
+          <div className="space-y-4">
+            <div className="pr-8">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-stone-500">
                 <span>{artwork.accessionNumber}</span>
                 <span aria-hidden="true">·</span>
                 <span>{getCategoryLabel(artwork.category)}</span>
@@ -973,16 +1093,16 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                   {ARTWORK_STATUS_LABEL[artwork.status] || artwork.status}
                 </span>
               </div>
-              <h2 className="font-serif-display uppercase text-3xl font-semibold text-stone-900 mt-2">
+              <h2 className="font-serif-display uppercase text-xl sm:text-2xl font-semibold text-stone-900 mt-1.5 leading-snug">
                 {artwork.title}
               </h2>
-              <p className="text-sm text-stone-600 mt-1">
+              <p className="text-xs sm:text-sm text-stone-600 mt-1">
                 By {artwork.artist} · {artwork.year} · {artwork.edition}
               </p>
             </div>
 
             {/* Physical Specs DL */}
-            <dl className="grid grid-cols-2 gap-y-3 gap-x-4 py-4 border-y border-stone-200 text-xs">
+            <dl className="grid grid-cols-2 gap-y-2.5 gap-x-4 py-3 border-y border-stone-200 text-xs">
               <div>
                 <dt className="text-stone-500">Medium / Material</dt>
                 <dd className="font-medium text-stone-900 mt-0.5">{artwork.medium}</dd>
@@ -1008,19 +1128,19 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
             {/* Story & Provenance */}
             {artwork.story && (
               <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1.5">
+                <h4 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
                   Curatorial Story
                 </h4>
-                <p className="text-sm text-stone-700 leading-relaxed">{artwork.story}</p>
+                <p className="text-xs sm:text-sm text-stone-700 leading-relaxed">{artwork.story}</p>
               </div>
             )}
 
             {artwork.provenance.length > 0 && (
               <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
+                <h4 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1.5">
                   Provenance History
                 </h4>
-                <ul className="space-y-1.5 text-xs text-stone-700">
+                <ul className="space-y-1 text-xs text-stone-700">
                   {artwork.provenance.map((p, i) => (
                     <li key={i} className="flex items-start gap-2">
                       <span className="tabular-nums text-stone-500 shrink-0 font-medium">{p.year}</span>
@@ -1035,25 +1155,25 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
 
             {/* INTERACTIVE AUCTION PANEL */}
             {auction && (auction.status === 'active' || auction.status === 'scheduled' || auction.status === 'paused') && (
-              <div className="bg-[#FBF9F5] border border-stone-300 p-5 space-y-4">
-                <div className="flex items-center justify-between gap-2 border-b border-stone-200 pb-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#9A3412]">
-                    <Gavel className="w-4 h-4" />
+              <div className="bg-[#FBF9F5] border border-stone-300 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 border-b border-stone-200 pb-2.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#9A3412]">
+                    <Gavel className="w-3.5 h-3.5" />
                     {AUCTION_STATUS_LABEL[auction.status] || auction.status}
                   </div>
-                  <div className="flex items-center gap-1.5 tabular-nums text-sm font-semibold text-stone-900">
-                    <Clock className="w-4 h-4 text-stone-500" />
+                  <div className="flex items-center gap-1.5 tabular-nums text-xs sm:text-sm font-semibold text-stone-900">
+                    <Clock className="w-3.5 h-3.5 text-stone-500" />
                     {auction.status === 'scheduled' ? 'Starts in ' : 'Time left '}
                     {formatCountdown(remainingMs)}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <p className="text-xs text-stone-500">
+                    <p className="text-[11px] text-stone-500">
                       {auction.bidCount === 0 ? 'Opening Bid' : 'Highest Bid'}
                     </p>
-                    <p className="font-sans tabular-nums text-2xl font-semibold text-stone-900 mt-0.5">
+                    <p className="font-sans tabular-nums text-xl font-semibold text-stone-900 mt-0.5">
                       {formatIdr(auction.bidCount === 0 ? auction.openingBid : auction.currentBid)}
                     </p>
                     <p className="text-[11px] text-stone-500 mt-0.5">
@@ -1061,7 +1181,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                       {auction.highestBidderAlias ? ` · Leader: ${auction.highestBidderAlias}` : ''}
                     </p>
                   </div>
-                  <div className="text-right text-xs text-stone-600 space-y-1">
+                  <div className="text-right text-[11px] text-stone-600 space-y-0.5">
                     <p>
                       Increment:{' '}
                       <span className="font-sans tabular-nums font-medium text-stone-900">
@@ -1070,7 +1190,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                     </p>
                     <p>
                       Anti-Sniping: +{auction.antiSnipeExtendSec}s
-                      {auction.extensionsCount > 0 ? ` (${auction.extensionsCount}× extended)` : ''}
+                      {auction.extensionsCount > 0 ? ` (${auction.extensionsCount}×)` : ''}
                     </p>
                     <p className="font-medium text-stone-800">
                       {auction.reserveMet ? 'Reserve Price Met' : 'Below Reserve Price'}
@@ -1082,7 +1202,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                   <>
                     {/* Bid Bond Gate */}
                     {auction.requireDeposit && !hasHeldDeposit ? (
-                      <div className="bg-amber-50 border border-amber-200 p-4 space-y-2.5">
+                      <div className="bg-amber-50 border border-amber-200 p-3 space-y-2">
                         <div className="flex items-start gap-2 text-xs text-amber-900">
                           <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
                           <span>
@@ -1095,7 +1215,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                           type="button"
                           onClick={handleDeposit}
                           disabled={depositLoading}
-                          className="w-full bg-[#1C1917] text-white py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A]"
+                          className="w-full bg-[#1C1917] text-white py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A]"
                         >
                           {depositLoading
                             ? 'Verifying Deposit...'
@@ -1103,7 +1223,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                         </button>
                       </div>
                     ) : (
-                      <form onSubmit={handlePlaceBid} className="space-y-3">
+                      <form onSubmit={handlePlaceBid} className="space-y-2.5">
                         {auction.requireDeposit && (
                           <div className="flex items-center gap-1.5 text-xs text-emerald-800">
                             <CheckCircle2 className="w-3.5 h-3.5" />
@@ -1112,7 +1232,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                         )}
 
                         <div>
-                          <label className="block text-xs font-medium text-stone-700 mb-1">
+                          <label className="block text-[11px] font-medium text-stone-700 mb-1">
                             Your Bid Amount (min. {formatIdr(minRequiredBid)})
                           </label>
                           <div className="flex gap-2">
@@ -1123,18 +1243,18 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                               step={auction.bidIncrement}
                               value={bidAmount}
                               onChange={(e) => setBidAmount(e.target.value)}
-                              className="flex-1 border border-stone-300 bg-white px-3 py-2 text-sm tabular-nums focus:outline-none focus:border-[#1E3A8A]"
+                              className="flex-1 border border-stone-300 bg-white px-2.5 py-1.5 text-sm tabular-nums focus:outline-none focus:border-[#1E3A8A]"
                             />
                             <button
                               type="submit"
                               disabled={bidLoading}
-                              className="bg-[#1E3A8A] text-white px-5 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#1C1917] transition-colors disabled:opacity-50 whitespace-nowrap"
+                              className="bg-[#1E3A8A] text-white px-4 py-1.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1C1917] transition-colors disabled:opacity-50 whitespace-nowrap"
                             >
                               {bidLoading ? 'Placing...' : 'Place Bid'}
                             </button>
                           </div>
 
-                          <div className="flex gap-2 mt-2">
+                          <div className="flex gap-1.5 mt-1.5">
                             {[0, 1, 2, 5].map((steps) => {
                               const val = minRequiredBid + steps * auction.bidIncrement;
                               return (
@@ -1152,7 +1272,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                         </div>
 
                         {/* Auto-Bid Option */}
-                        <div className="border-t border-stone-200 pt-2.5">
+                        <div className="border-t border-stone-200 pt-2">
                           <label className="flex items-center gap-2 text-xs font-medium text-stone-800 cursor-pointer">
                             <input
                               type="checkbox"
@@ -1164,7 +1284,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                             Enable Auto-Bid (Secret Max Ceiling)
                           </label>
                           {autoBidEnabled && (
-                            <div className="mt-2">
+                            <div className="mt-1.5">
                               <input
                                 type="number"
                                 min={Number(bidAmount) || minRequiredBid}
@@ -1172,7 +1292,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                                 value={autoBidMax}
                                 onChange={(e) => setAutoBidMax(e.target.value)}
                                 placeholder={`e.g. ${minRequiredBid + auction.bidIncrement * 4}`}
-                                className="w-full border border-stone-300 bg-white px-3 py-1.5 text-xs tabular-nums"
+                                className="w-full border border-stone-300 bg-white px-2.5 py-1.5 text-xs tabular-nums"
                               />
                               <p className="text-[11px] text-stone-500 mt-1">
                                 Automatically raises your bid by one increment up to this ceiling.
@@ -1194,7 +1314,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenBuyNowCheckout(artwork, auction)}
-                          className="w-full border border-[#1C1917] bg-white text-stone-900 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1C1917] hover:text-white transition-colors"
+                          className="w-full border border-[#1C1917] bg-white text-stone-900 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#1C1917] hover:text-white transition-colors"
                         >
                           Buy It Now — {formatIdr(auction.buyItNowPrice)}
                         </button>
@@ -1205,7 +1325,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
 
                 {bidFeedback && (
                   <div
-                    className={`text-xs p-2.5 border ${
+                    className={`text-xs p-2 border ${
                       bidFeedback.type === 'ok'
                         ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                         : 'bg-red-50 border-red-200 text-red-800'
@@ -1217,22 +1337,22 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
 
                 {/* Live Bid History */}
                 <div className="pt-2 border-t border-stone-200">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1.5">
                     Live Bid History
                   </p>
                   {auction.bids.length === 0 ? (
                     <p className="text-xs text-stone-500">No bids placed yet.</p>
                   ) : (
-                    <div className="max-h-36 overflow-y-auto divide-y divide-stone-200 border border-stone-200 bg-white">
+                    <div className="max-h-28 overflow-y-auto divide-y divide-stone-200 border border-stone-200 bg-white">
                       {auction.bids.map((b) => (
                         <div
                           key={b.id}
-                          className="px-3 py-2 flex items-center justify-between text-xs"
+                          className="px-2.5 py-1.5 flex items-center justify-between text-xs"
                         >
                           <div>
                             <span className="font-medium text-stone-900">{b.bidderAlias}</span>
                             {b.isAutoBid && (
-                              <span className="ml-2 text-[10px] font-medium text-[#1E3A8A]">
+                              <span className="ml-1.5 text-[10px] font-medium text-[#1E3A8A]">
                                 [Auto-Bid]
                               </span>
                             )}
@@ -1255,16 +1375,16 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
           {/* Direct Purchase Footer Action */}
           {artwork.status === 'available' &&
             (artwork.saleMode === 'direct' || artwork.saleMode === 'both') && (
-              <div className="border-t border-stone-200 pt-5 space-y-3">
+              <div className="border-t border-stone-200 pt-4 space-y-2.5">
                 <div className="flex items-baseline justify-between">
-                  <span className="text-xs uppercase tracking-widest text-stone-500">
+                  <span className="text-[11px] uppercase tracking-widest text-stone-500">
                     Direct Purchase Price
                   </span>
-                  <span className="font-sans tabular-nums text-2xl font-semibold text-stone-900">
+                  <span className="font-sans tabular-nums text-xl font-semibold text-stone-900">
                     {formatIdr(artwork.priceIdr)}
                   </span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {onAddToCart && (
                     <button
                       type="button"
@@ -1276,7 +1396,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                           onAddToCart(artwork);
                         }
                       }}
-                      className={`inline-flex items-center justify-center gap-2 border py-3.5 text-xs font-semibold uppercase tracking-wider transition-colors ${
+                      className={`inline-flex items-center justify-center gap-2 border py-3 text-xs font-semibold uppercase tracking-wider transition-colors ${
                         isInCart
                           ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
                           : 'border-[#1C1917] bg-white text-stone-900 hover:bg-stone-100'
@@ -1289,7 +1409,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenDirectCheckout(artwork)}
-                    className={`bg-[#1C1917] text-white py-3.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] transition-colors ${
+                    className={`bg-[#1C1917] text-white py-3 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] transition-colors ${
                       !onAddToCart ? 'sm:col-span-2' : ''
                     }`}
                   >
@@ -1300,7 +1420,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
             )}
 
           {artwork.status === 'sold' && (
-            <div className="border-t border-stone-200 pt-4 text-xs text-stone-600">
+            <div className="border-t border-stone-200 pt-3 text-xs text-stone-600">
               This work has been sold and placed in a private collection. Its Certificate of Authenticity remains verifiable in the gallery archive.
             </div>
           )}

@@ -14,6 +14,7 @@ import type {
   GalleryCategory,
   Order,
   ResolvedPreviewMode,
+  RoomWallPreset,
   SystemSettings,
   UserNotification,
 } from '../shared/types';
@@ -39,6 +40,33 @@ export const LEGACY_CATEGORY_TO_ENGLISH: Record<string, string> = {
 export const DEFAULT_CATEGORY_PREVIEW_MODES: Record<string, ResolvedPreviewMode> = Object.fromEntries(
   DEFAULT_CATEGORIES.map((c) => [c.name, c.defaultPreviewMode])
 );
+
+export const DEFAULT_ROOM_WALLS: RoomWallPreset[] = [
+  {
+    id: 'museum',
+    label: 'Museum',
+    imageUrl: '/assets/aistudio/museum_0c2eaa3e.jpeg',
+    defaultX: 50,
+    defaultY: 47,
+    defaultWidthCm: 360,
+  },
+  {
+    id: 'office',
+    label: 'Office',
+    imageUrl: '/assets/aistudio/office_523ef558.jpeg',
+    defaultX: 66,
+    defaultY: 45,
+    defaultWidthCm: 420,
+  },
+  {
+    id: 'bedroom',
+    label: 'Bedroom',
+    imageUrl: '/assets/aistudio/bedroom_32460765.jpeg',
+    defaultX: 48,
+    defaultY: 31,
+    defaultWidthCm: 360,
+  },
+];
 
 export interface StoredAccount {
   id: string;
@@ -94,7 +122,7 @@ function createSeedDatabase(): GalleryDatabase {
       provenance: [
         { year: '2023', event: 'Completed at Soullmon Studio, South Jakarta', holder: 'Soullmon Studio' },
         { year: '2024', event: 'Selected Exhibition "Layers of Light", Kemang Art Space', holder: 'Soullmon Studio' },
-        { year: '2026', event: 'Released for This Season’s Curated Auction', holder: 'Soullmon Gallery' },
+        { year: '2026', event: 'Released for This Season’s Curated Auction', holder: 'soullmongallery' },
       ],
       coa: {
         certificateNo: 'COA-SG-2023-001',
@@ -127,7 +155,7 @@ function createSeedDatabase(): GalleryDatabase {
         'Collectible figurative sculpture blending serene geometric forms with hand-layered matte acrylic pigments. Each edition bears unique hand-brushed surface detailing.',
       provenance: [
         { year: '2024', event: 'Cast and hand-painted at Jakarta Studio', holder: 'Soullmon Studio' },
-        { year: '2026', event: 'Entered Limited Collectible Auction Catalog', holder: 'Soullmon Gallery' },
+        { year: '2026', event: 'Entered Limited Collectible Auction Catalog', holder: 'soullmongallery' },
       ],
       coa: {
         certificateNo: 'COA-SG-2024-002',
@@ -440,7 +468,7 @@ function createSeedDatabase(): GalleryDatabase {
       'A private curated platform for original paintings, collectible sculptures, and archival editions — available through direct acquisition and certified real-time auctions.',
     heroBannerImage: '/gallery/featured.jpeg',
     curatorialNote:
-      'Every work at Soullmon Gallery originates from physical material exploration in our South Jakarta studio. From thick impasto oil canvases to hand-cast resin sculptures, each piece includes a serialized Certificate of Authenticity (COA) and full provenance archive.',
+      'Every work at soullmongallery originates from physical material exploration in our South Jakarta studio. From thick impasto oil canvases to hand-cast resin sculptures, each piece includes a serialized Certificate of Authenticity (COA) and full provenance archive.',
     collectionStatement:
       'We pair transparent live bidding with anti-sniping protection and museum-grade wooden crating so every piece arrives safely in your private collection.',
     artistBio:
@@ -455,9 +483,9 @@ function createSeedDatabase(): GalleryDatabase {
       'Auction winners must complete settlement within 48 hours after closing; non-payment may result in forfeiture of the security deposit.',
       'Buy It Now immediately closes the auction session and secures the work for the first collector to confirm acquisition.',
     ],
-    seoTitle: 'SOULLMON GALLERY — Fine Art, Collectibles & Live Auctions',
+    seoTitle: 'soullmongallery — Fine Art, Collectibles & Live Auctions',
     seoDescription:
-      'Official platform for Soullmon Gallery original paintings and collectibles with direct acquisition, live auctions, and verified COA records.',
+      'Official platform for soullmongallery original paintings and collectibles with direct acquisition, live auctions, and verified COA records.',
   };
 
   const settings: SystemSettings = {
@@ -466,7 +494,7 @@ function createSeedDatabase(): GalleryDatabase {
     woodenCrateBaseIdr: 250000,
     woodenCratePerM2Idr: 180000,
     insuranceRatePercent: 1.5,
-    pickupAddress: 'Soullmon Gallery Studio, Jl. Kemang Timur No. 42, South Jakarta 12730',
+    pickupAddress: 'soullmongallery Studio, Jl. Kemang Timur No. 42, South Jakarta 12730',
     paymentMethods: [
       {
         id: 'va_bca',
@@ -495,6 +523,7 @@ function createSeedDatabase(): GalleryDatabase {
     ],
     categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
     categoryPreviewModes: { ...DEFAULT_CATEGORY_PREVIEW_MODES },
+    roomWalls: DEFAULT_ROOM_WALLS.map((w) => ({ ...w })),
   };
 
   const notifications: UserNotification[] = [
@@ -698,6 +727,29 @@ function migrateIndonesianSeedToEnglish(db: GalleryDatabase): boolean {
       art.category = mapped;
       changed = true;
     }
+  }
+
+  // 8. Ensure settings.roomWalls uses latest uploaded default walls when untouched
+  const hasLegacyBuiltinWalls =
+    Array.isArray(db.settings.roomWalls) &&
+    db.settings.roomWalls.some(
+      (w) =>
+        w.imageUrl === 'builtin:living_room' ||
+        w.imageUrl === 'builtin:bedroom' ||
+        w.imageUrl === 'builtin:museum'
+    );
+  if (
+    !Array.isArray(db.settings.roomWalls) ||
+    db.settings.roomWalls.length === 0 ||
+    hasLegacyBuiltinWalls
+  ) {
+    db.settings.roomWalls = DEFAULT_ROOM_WALLS.map((w) => ({ ...w }));
+    for (const art of db.artworks) {
+      if (art.previewSettings?.defaultWallPreset === 'living_room') {
+        art.previewSettings.defaultWallPreset = 'museum';
+      }
+    }
+    changed = true;
   }
 
   return changed;
