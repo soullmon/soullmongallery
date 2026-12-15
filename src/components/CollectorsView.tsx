@@ -62,7 +62,7 @@ export const CollectorsView: React.FC<CollectorsViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-6 shrink-0 border border-stone-200 bg-white px-4 sm:px-6 py-3 sm:py-4 self-start md:self-auto">
+        <div className="flex items-center justify-between sm:justify-start gap-6 shrink-0 border border-stone-200 bg-white px-4 sm:px-6 py-3 sm:py-4 w-full sm:w-auto">
           <div>
             <p className="text-[10px] sm:text-[11px] uppercase tracking-wider text-stone-500">Collected Works</p>
             <p className="font-sans tabular-nums text-xl sm:text-2xl font-semibold text-stone-900 mt-0.5">
@@ -147,7 +147,7 @@ export const CollectorsView: React.FC<CollectorsViewProps> = ({
 
                 <div className="flex-1 min-w-0 p-3 sm:p-4 flex flex-col justify-between gap-2 sm:gap-3">
                   <div className="space-y-1 sm:space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] uppercase tracking-wider text-stone-500">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] sm:text-[11px] uppercase tracking-wider text-stone-500">
                       <span className="truncate">{entry.accessionNumber}</span>
                       <span className="text-stone-700 font-medium shrink-0">
                         {ACQUISITION_LABEL[entry.acquisitionType]} · {entry.acquiredYear}

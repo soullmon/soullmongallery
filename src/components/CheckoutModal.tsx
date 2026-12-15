@@ -333,18 +333,18 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="bg-white border border-stone-200 w-full max-w-4xl max-h-[92vh] overflow-y-auto relative shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4">
+      <div className="bg-white border border-stone-200 w-full max-w-4xl max-h-[94vh] overflow-y-auto relative shadow-2xl">
         <button
           onClick={onClose}
           aria-label="Close checkout"
-          className="no-print absolute top-5 right-5 text-stone-500 hover:text-stone-900 p-1.5"
+          className="no-print absolute top-4 right-4 sm:top-5 sm:right-5 text-stone-500 hover:text-stone-900 p-1.5"
         >
           <X className="w-5 h-5" />
         </button>
 
         {pendingGateway ? (
-          <div className="p-8 md:p-10 space-y-6">
+          <div className="p-5 sm:p-8 md:p-10 space-y-6">
             <div className="flex items-start gap-4 border-b border-stone-200 pb-6">
               <ExternalLink className="w-8 h-8 text-[#1E3A8A] shrink-0 mt-1" />
               <div>
@@ -419,7 +419,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </div>
           </div>
         ) : pendingWire ? (
-          <div className="p-8 md:p-10 space-y-6">
+          <div className="p-5 sm:p-8 md:p-10 space-y-6">
             <div className="flex items-start gap-4 border-b border-stone-200 pb-6">
               <Clock className="w-8 h-8 text-amber-700 shrink-0 mt-1" />
               <div>
@@ -488,7 +488,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </div>
           </div>
         ) : completedCartResult ? (
-          <div className="p-8 md:p-10 space-y-6">
+          <div className="p-5 sm:p-8 md:p-10 space-y-6">
             <div className="flex items-start gap-4 border-b border-stone-200 pb-6">
               <CheckCircle2 className="w-8 h-8 text-emerald-700 shrink-0 mt-1" />
               <div>
@@ -555,7 +555,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </div>
           </div>
         ) : completedOrder ? (
-          <div className="p-8 md:p-10 space-y-6">
+          <div className="p-5 sm:p-8 md:p-10 space-y-6">
             <div className="flex items-start gap-4 border-b border-stone-200 pb-6">
               <CheckCircle2 className="w-8 h-8 text-emerald-700 shrink-0 mt-1" />
               <div>

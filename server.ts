@@ -2795,6 +2795,112 @@ app.delete('/api/admin/staff/:id', requireAdmin(), async (req: AuthenticatedRequ
   res.json({ ok: true });
 });
 
+function escapeHtmlAttr(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function resolveRequestBaseUrl(req: express.Request): string {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  const host = req.get('host');
+  if (host) {
+    const forwardedProto = (req.headers['x-forwarded-proto'] as string | undefined)
+      ?.split(',')[0]
+      ?.trim();
+    const proto =
+      forwardedProto === 'http' || forwardedProto === 'https'
+        ? forwardedProto
+        : req.protocol || 'https';
+    return `${proto}://${host}`;
+  }
+  return configured || 'https://soullmongallery.com';
+}
+
+function resolveAbsoluteOgImageUrl(rawImage: string | undefined, baseUrl: string): string {
+  const fallback = `${baseUrl}/gallery/featured.jpeg`;
+  if (!rawImage || rawImage.startsWith('data:')) return fallback;
+  if (/^https?:\/\//i.test(rawImage)) return rawImage;
+  const cleanPath = rawImage.startsWith('/') ? rawImage : `/${rawImage}`;
+  return `${baseUrl}${cleanPath}`;
+}
+
+function injectDynamicOgHtml(html: string, req: express.Request): string {
+  try {
+    const db = loadDb();
+    const baseUrl = resolveRequestBaseUrl(req);
+    const artworkId = sanitizeText(req.query?.artwork, 80);
+    const matchedArtwork = artworkId
+      ? db.artworks.find((a) => a.id === artworkId || a.accessionNumber === artworkId)
+      : undefined;
+
+    const ogTitle = matchedArtwork
+      ? `${matchedArtwork.title} — soullmongallery`
+      : db.editorial.seoTitle || 'soullmongallery — Fine Art, Collectibles & Live Auctions';
+
+    const rawDesc = matchedArtwork
+      ? `${matchedArtwork.medium} · ${matchedArtwork.dimensions.label} (${matchedArtwork.year}). ${matchedArtwork.story || ''}`.trim()
+      : db.editorial.seoDescription ||
+        'Private gallery platform for original paintings and curated collectibles by soullmongallery with direct purchase, live auctions, and verified certificates of authenticity.';
+    const ogDescription = rawDesc.length > 160 ? `${rawDesc.slice(0, 157)}...` : rawDesc;
+
+    const ogUrl = matchedArtwork
+      ? `${baseUrl}/?artwork=${encodeURIComponent(matchedArtwork.id)}`
+      : `${baseUrl}/`;
+
+    const ogImage = resolveAbsoluteOgImageUrl(
+      matchedArtwork?.images?.[0] || db.editorial.heroBannerImage || '/gallery/featured.jpeg',
+      baseUrl
+    );
+    const ogAlt = matchedArtwork
+      ? `${matchedArtwork.title} by ${matchedArtwork.artist} at soullmongallery`
+      : 'Featured original impasto painting at soullmongallery';
+
+    const replaceMeta = (
+      src: string,
+      attrName: 'property' | 'name',
+      attrValue: string,
+      newContent: string
+    ) => {
+      const escapedVal = attrValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(
+        `<meta\\s+${attrName}=["']${escapedVal}["']\\s+content=["'][^"']*["']\\s*/?>`,
+        'i'
+      );
+      return src.replace(
+        re,
+        `<meta ${attrName}="${attrValue}" content="${escapeHtmlAttr(newContent)}" />`
+      );
+    };
+
+    let out = html.replace(
+      /<title>[^<]*<\/title>/i,
+      `<title>${escapeHtmlAttr(ogTitle)}</title>`
+    );
+    out = replaceMeta(out, 'name', 'description', ogDescription);
+    out = replaceMeta(out, 'property', 'og:title', ogTitle);
+    out = replaceMeta(out, 'property', 'og:description', ogDescription);
+    out = replaceMeta(out, 'property', 'og:url', ogUrl);
+    out = replaceMeta(out, 'property', 'og:image', ogImage);
+    out = replaceMeta(out, 'property', 'og:image:secure_url', ogImage);
+    out = replaceMeta(out, 'property', 'og:image:alt', ogAlt);
+    out = replaceMeta(out, 'name', 'twitter:title', ogTitle);
+    out = replaceMeta(out, 'name', 'twitter:description', ogDescription);
+    out = replaceMeta(out, 'name', 'twitter:image', ogImage);
+    out = replaceMeta(out, 'name', 'twitter:image:alt', ogAlt);
+    out = out.replace(
+      /<link\s+rel=["']canonical["']\s+href=["'][^"']*["']\s*\/?>/i,
+      `<link rel="canonical" href="${escapeHtmlAttr(ogUrl)}" />`
+    );
+    return out;
+  } catch {
+    return html;
+  }
+}
+
 // --- Server Startup with Vite Dev Middleware or Static Production ---
 async function startServer() {
   await initStore();
@@ -2805,6 +2911,17 @@ async function startServer() {
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+    });
+    app.get('/', async (req, res, next) => {
+      try {
+        const indexPath = path.resolve(__dirname, 'index.html');
+        const template = fs.readFileSync(indexPath, 'utf8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, template);
+        const finalHtml = injectDynamicOgHtml(transformed, req);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(finalHtml);
+      } catch (err) {
+        next(err);
+      }
     });
     app.get('/@vite/client', (_req, res) => {
       res.type('application/javascript').send(`
@@ -2856,11 +2973,12 @@ export class ErrorOverlay extends BaseHTMLElement {}
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.use((_req, res) => {
+    app.use(express.static(distDir, { index: false }));
+    app.use((req, res) => {
       const indexHtml = path.join(distDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
-        res.sendFile(indexHtml);
+        const rawHtml = fs.readFileSync(indexHtml, 'utf8');
+        res.status(200).set({ 'Content-Type': 'text/html' }).send(injectDynamicOgHtml(rawHtml, req));
       } else {
         res.status(404).send('Build not found');
       }

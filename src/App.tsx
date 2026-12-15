@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Menu, ShoppingBag, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, Menu, ShoppingBag, X } from 'lucide-react';
 import {
   api,
   setBuyerToken,
@@ -11,7 +11,6 @@ import {
   AuthSessionUser,
   DepositRecord,
   Order,
-  SupportedCurrency,
   UserNotification,
 } from '../shared/types';
 import { SUPPORTED_CURRENCIES } from './assets';
@@ -29,21 +28,84 @@ import { CartDrawerModal } from './components/CartDrawerModal';
 
 const CurrencySwitcher: React.FC<{ fullWidth?: boolean }> = ({ fullWidth = false }) => {
   const { currency, setCurrency } = useCurrency();
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
+
+  const activeCurrency =
+    SUPPORTED_CURRENCIES.find((c) => c.code === currency) || SUPPORTED_CURRENCIES[0];
+
   return (
-    <select
-      aria-label="Display currency"
-      value={currency}
-      onChange={(e) => setCurrency(e.target.value as SupportedCurrency)}
-      className={`bg-black text-white border border-white/25 px-2.5 py-2 text-xs font-medium hover:bg-white/10 transition-colors cursor-pointer focus:outline-none ${
-        fullWidth ? 'w-full text-center' : 'shrink-0'
-      }`}
+    <div
+      ref={containerRef}
+      className={`relative ${fullWidth ? 'w-full' : 'shrink-0'}`}
     >
-      {SUPPORTED_CURRENCIES.map((cur) => (
-        <option key={cur.code} value={cur.code} className="bg-black text-white">
-          {cur.label}
-        </option>
-      ))}
-    </select>
+      <button
+        type="button"
+        aria-label="Display currency"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={`bg-black text-white border border-white/25 hover:border-white rounded-none px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-medium transition-colors cursor-pointer focus:outline-none inline-flex items-center justify-between gap-2 ${
+          fullWidth ? 'w-full' : ''
+        }`}
+      >
+        <span className="whitespace-nowrap">{activeCurrency.label}</span>
+        <ChevronDown
+          className={`w-3.5 h-3.5 text-stone-300 transition-transform ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Select currency"
+          className={`absolute z-50 mt-1 bg-black border border-white/25 rounded-none shadow-2xl p-1 space-y-0.5 ${
+            fullWidth ? 'left-0 right-0' : 'right-0 min-w-[116px]'
+          }`}
+        >
+          {SUPPORTED_CURRENCIES.map((cur) => {
+            const isSelected = cur.code === currency;
+            return (
+              <button
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                key={cur.code}
+                onClick={() => {
+                  setCurrency(cur.code);
+                  setOpen(false);
+                }}
+                className={`w-full text-left px-2.5 py-2 text-xs bg-black text-white rounded-none border transition-colors whitespace-nowrap block ${
+                  isSelected
+                    ? 'border-white/50 font-semibold'
+                    : 'border-transparent hover:border-white'
+                }`}
+              >
+                {cur.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -130,6 +192,15 @@ export const App: React.FC = () => {
       setServerOffsetMs(data.serverTime - Date.now());
       if (data.editorial?.seoTitle) {
         document.title = data.editorial.seoTitle;
+      }
+      const sharedArtParam = new URLSearchParams(window.location.search).get('artwork');
+      if (sharedArtParam) {
+        const matched = data.artworks.find(
+          (a) => a.id === sharedArtParam || a.accessionNumber === sharedArtParam
+        );
+        if (matched) {
+          setSelectedArtworkId((prev) => prev || matched.id);
+        }
       }
       setLoadError('');
     } catch (err) {
@@ -367,15 +438,15 @@ export const App: React.FC = () => {
 
   return (
     <CurrencyProvider settings={bootstrap?.settings}>
-      <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#1C1917]">
+      <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#1C1917] overflow-x-clip">
       {/* Top Bar Contract: 3 zones separated by gap-8, single-line controls */}
       <header className="no-print sticky top-0 z-30 bg-black text-white border-b border-white/10">
-        <div className="max-w-[1380px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-[1380px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4 md:gap-8">
           {/* Zone 1: Single-element Brand Wordmark */}
           <button
             type="button"
             onClick={() => navigate('catalog')}
-            className="font-serif-display text-xl font-semibold uppercase tracking-tight text-white whitespace-nowrap shrink-0 text-left"
+            className="font-serif-display text-base sm:text-xl font-semibold uppercase tracking-tight text-white whitespace-nowrap shrink-0 text-left"
           >
             soullmongallery
           </button>
@@ -430,7 +501,7 @@ export const App: React.FC = () => {
           </nav>
 
           {/* Zone 3: Currency, Cart & Sign In */}
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <CurrencySwitcher />
             <button
               type="button"
@@ -439,7 +510,7 @@ export const App: React.FC = () => {
                 setCartDrawerOpen(true);
               }}
               aria-label="Open acquisition cart"
-              className="relative inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-white/25 text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+              className="relative inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-medium border border-white/25 text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
             >
               <ShoppingBag className="w-4 h-4" />
               <span className="hidden sm:inline">Cart</span>
@@ -479,7 +550,7 @@ export const App: React.FC = () => {
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label="Navigation menu"
-              className="md:hidden p-2 text-white"
+              className="md:hidden p-1.5 text-white"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -708,7 +779,7 @@ export const App: React.FC = () => {
 
       {/* Clean Minimal Footer */}
       <footer className="no-print border-t border-stone-200 bg-white mt-auto">
-        <div className="max-w-[1380px] mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500">
+        <div className="max-w-[1380px] mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500 text-center sm:text-left">
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1">
             <span>
               © 2026{' '}

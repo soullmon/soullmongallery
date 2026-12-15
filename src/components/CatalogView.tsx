@@ -196,7 +196,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       </section>
 
       {/* Sticky Product Menu & Filter Bar Right Below Hero */}
-      <section className="sticky top-16 z-20 bg-[#FBF9F5]/95 backdrop-blur border-b border-stone-200">
+      <section className="sticky top-14 sm:top-16 z-20 bg-[#FBF9F5]/95 backdrop-blur border-b border-stone-200">
         <div className="max-w-[1280px] mx-auto px-3 sm:px-6 py-2.5 sm:py-3 space-y-2 sm:space-y-2.5">
           {/* Row 1: Category Menu Tabs (Left) + Search Input (Right, aligned with filters below) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 sm:gap-4 items-center">
@@ -251,12 +251,12 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               </span>
             </div>
 
-            <div className="lg:col-span-5 grid grid-cols-3 gap-1.5 sm:gap-2 text-[11px] sm:text-xs w-full">
+            <div className="lg:col-span-5 grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2 text-[11px] sm:text-xs w-full">
               <select
                 aria-label="Filter artwork status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as 'all' | ArtworkStatus)}
-                className="w-full min-w-0 border border-stone-300 bg-white px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A]"
+                className="w-full min-w-0 border border-stone-300 bg-white px-2 sm:px-2.5 py-2 sm:py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A]"
               >
                 <option value="all">All Statuses</option>
                 <option value="available">Available (Direct Buy)</option>
@@ -269,7 +269,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 aria-label="Filter artwork size"
                 value={sizeFilter}
                 onChange={(e) => setSizeFilter(e.target.value as 'all' | 'small' | 'medium' | 'large')}
-                className="w-full min-w-0 border border-stone-300 bg-white px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A]"
+                className="w-full min-w-0 border border-stone-300 bg-white px-2 sm:px-2.5 py-2 sm:py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A]"
               >
                 <option value="all">All Dimensions</option>
                 <option value="small">Small (&lt; 60 cm)</option>
@@ -281,7 +281,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 aria-label="Filter price range"
                 value={priceFilter}
                 onChange={(e) => setPriceFilter(e.target.value as 'all' | 'under15' | '15to30' | 'over30')}
-                className="w-full min-w-0 border border-stone-300 bg-white px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A]"
+                className="col-span-2 sm:col-span-1 w-full min-w-0 border border-stone-300 bg-white px-2 sm:px-2.5 py-2 sm:py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A]"
               >
                 <option value="all">All Price Ranges</option>
                 <option value="under15">Under {formatPrice(15000000)}</option>

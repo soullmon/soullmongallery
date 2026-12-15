@@ -344,7 +344,7 @@ function createSeedDatabase(): GalleryDatabase {
       'We pair transparent live bidding with anti-sniping protection and museum-grade wooden crating so every piece arrives safely in your private collection.',
     artistBio:
       'Soullmon (b. 2001, West Java) is a contemporary visual artist based in North Jakarta. His practice explores the tension between organic expressive brushwork, raw tactile matter, and architectural spatial structure. Alongside linen canvas paintings, he produces limited-edition sculptures and natural-dyed textiles.',
-    artistOrigin: 'West Java, Indonesia (2001)',
+    artistOrigin: 'West Java, Indonesia',
     artistResidence: 'North Jakarta, Indonesia',
     artistImage: '/profile.jpeg',
     auctionRules: [
@@ -451,7 +451,7 @@ function migrateIndonesianSeedToEnglish(db: GalleryDatabase): boolean {
   // 1. Migrate default editorial if it still matches original Indonesian defaults
   if (
     db.editorial.heroTitle === 'Karya Orisinal Studio Soullmon' ||
-    db.editorial.artistResidence === 'Jakarta Selatan, Indonesia'
+    db.editorial.artistResidence === 'Jakarta Utara, Indonesia'
   ) {
     db.editorial = {
       ...seed.editorial,

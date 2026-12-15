@@ -60,27 +60,27 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
   };
 
   return (
-    <div className="max-w-[1280px] mx-auto px-6 py-10 space-y-12">
-      <div className="border-b border-stone-200 pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div className="max-w-[1280px] mx-auto px-3 sm:px-6 py-6 sm:py-10 space-y-8 sm:space-y-12">
+      <div className="border-b border-stone-200 pb-5 sm:pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs uppercase tracking-widest text-stone-500">
+          <p className="text-[11px] sm:text-xs uppercase tracking-widest text-stone-500">
             Collector Portal, Tracking & Verification
           </p>
-          <h1 className="font-serif-display uppercase text-3xl font-semibold text-stone-900 mt-1">
+          <h1 className="font-serif-display uppercase text-2xl sm:text-3xl font-semibold text-stone-900 mt-1">
             Notifications, Deposits & Order History
           </h1>
-          <p className="text-xs text-stone-500 mt-2">
+          <p className="text-xs text-stone-500 mt-2 leading-relaxed">
             Orders & Acquisitions:{' '}
             <a
               href={`mailto:${settings?.orderEmail || 'order@soullmongallery.com'}`}
-              className="text-stone-800 hover:underline"
+              className="text-stone-800 hover:underline break-all"
             >
               {settings?.orderEmail || 'order@soullmongallery.com'}
             </a>
             {' · '}Client Services & Partnerships:{' '}
             <a
               href={`mailto:${settings?.studioEmail || 'studio@soullmongallery.com'}`}
-              className="text-stone-800 hover:underline"
+              className="text-stone-800 hover:underline break-all"
             >
               {settings?.studioEmail || 'studio@soullmongallery.com'}
             </a>
@@ -90,7 +90,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
           <button
             type="button"
             onClick={onRequireAuth}
-            className="bg-[#1C1917] text-white px-5 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A]"
+            className="w-full sm:w-auto bg-[#1C1917] text-white px-5 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A]"
           >
             Sign In
           </button>
@@ -101,8 +101,8 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
       {user ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* Left: Notifications & Bid Bond Deposits */}
-          <div className="lg:col-span-5 space-y-8">
-            <section className="bg-white border border-stone-200 p-6 space-y-4">
+          <div className="lg:col-span-5 space-y-6 sm:space-y-8">
+            <section className="bg-white border border-stone-200 p-4 sm:p-6 space-y-4">
               <div className="flex items-center justify-between border-b border-stone-200 pb-3">
                 <h2 className="font-semibold text-sm uppercase flex items-center gap-2 text-stone-900">
                   <Bell className="w-4 h-4 text-[#1E3A8A]" />
@@ -125,7 +125,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                 <div className="divide-y divide-stone-200 max-h-80 overflow-y-auto">
                   {notifications.map((n) => (
                     <div key={n.id} className={`py-3 ${!n.read ? 'bg-blue-50/30 px-2 -mx-2' : ''}`}>
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-stone-900">{n.title}</span>
                         <span className="text-[11px] text-stone-500">
                           {formatDateTime(n.createdAt)}
@@ -138,7 +138,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
               )}
             </section>
 
-            <section className="bg-white border border-stone-200 p-6 space-y-4">
+            <section className="bg-white border border-stone-200 p-4 sm:p-6 space-y-4">
               <h2 className="font-semibold text-sm uppercase flex items-center gap-2 text-stone-900 border-b border-stone-200 pb-3">
                 <ShieldCheck className="w-4 h-4 text-[#1E3A8A]" />
                 Bid Bond Deposit History
@@ -152,11 +152,11 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                 <div className="divide-y divide-stone-200">
                   {deposits.map((dep) => (
                     <div key={dep.id} className="py-3 flex items-center justify-between gap-4 text-xs">
-                      <div>
-                        <p className="font-medium text-stone-900">{dep.artworkTitle}</p>
-                        <p className="text-stone-500 mt-0.5">{dep.paymentRef}</p>
+                      <div className="min-w-0">
+                        <p className="font-medium text-stone-900 truncate">{dep.artworkTitle}</p>
+                        <p className="text-stone-500 mt-0.5 truncate">{dep.paymentRef}</p>
                       </div>
-                      <div className="text-right">
+                      <div className="text-right shrink-0">
                         <p className="font-sans tabular-nums font-semibold text-stone-900">
                           {formatPrice(dep.amount)}
                         </p>
@@ -173,7 +173,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
 
           {/* Right: Orders & Fulfillment */}
           <div className="lg:col-span-7">
-            <section className="bg-white border border-stone-200 p-6 space-y-5">
+            <section className="bg-white border border-stone-200 p-4 sm:p-6 space-y-5">
               <h2 className="font-semibold text-sm uppercase flex items-center gap-2 text-stone-900 border-b border-stone-200 pb-3">
                 <PackageCheck className="w-4 h-4 text-[#1E3A8A]" />
                 Orders & Shipment Tracking
@@ -188,18 +188,18 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                   {orders.map((order) => {
                     const art = artworks.find((a) => a.id === order.artworkId);
                     return (
-                      <div key={order.id} className="border border-stone-200 p-5 space-y-4">
-                        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-stone-100 pb-3">
-                          <div>
+                      <div key={order.id} className="border border-stone-200 p-4 sm:p-5 space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 sm:gap-3 border-b border-stone-100 pb-3">
+                          <div className="min-w-0">
                             <p className="text-xs text-stone-500">
                               {order.orderCode} · {formatDateTime(order.createdAt)}
                             </p>
-                            <h3 className="font-serif-display uppercase text-xl font-semibold text-stone-900 mt-0.5">
+                            <h3 className="font-serif-display uppercase text-lg sm:text-xl font-semibold text-stone-900 mt-0.5">
                               {order.artworkTitle}
                             </h3>
                           </div>
-                          <div className="text-right">
-                            <p className="font-sans tabular-nums text-lg font-semibold text-stone-900">
+                          <div className="sm:text-right shrink-0">
+                            <p className="font-sans tabular-nums text-base sm:text-lg font-semibold text-stone-900">
                               {formatPrice(order.totalAmount)}
                             </p>
                             <p className="text-xs font-medium text-[#1E3A8A]">
@@ -259,8 +259,8 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
       )}
 
       {/* Public COA Verification + Auction Rules */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-4">
-        <section className="lg:col-span-6 bg-white border border-stone-200 p-6 space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 pt-2 sm:pt-4">
+        <section className="lg:col-span-6 bg-white border border-stone-200 p-4 sm:p-6 space-y-4">
           <div className="flex items-center gap-2 border-b border-stone-200 pb-3">
             <Award className="w-4 h-4 text-[#9A3412]" />
             <h2 className="font-semibold text-sm uppercase text-stone-900">
@@ -268,18 +268,18 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
             </h2>
           </div>
 
-          <form onSubmit={handleVerifyCoa} className="flex gap-2">
+          <form onSubmit={handleVerifyCoa} className="flex flex-col sm:flex-row gap-2">
             <input
               type="text"
               value={certQuery}
               onChange={(e) => setCertQuery(e.target.value)}
               placeholder="Enter COA number (e.g. COA-SG-2023-001)"
-              className="flex-1 border border-stone-300 px-3 py-2 text-xs focus:outline-none focus:border-[#1E3A8A]"
+              className="flex-1 min-w-0 border border-stone-300 px-3 py-2 text-xs focus:outline-none focus:border-[#1E3A8A]"
             />
             <button
               type="submit"
               disabled={verifying}
-              className="bg-[#1C1917] text-white px-4 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A]"
+              className="bg-[#1C1917] text-white px-4 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] shrink-0"
             >
               {verifying ? 'Checking...' : 'Verify'}
             </button>
@@ -299,14 +299,14 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
               <p>
                 <strong>Medium & Dimensions:</strong> {certResult.medium} · {certResult.dimensions}
               </p>
-              <p className="text-stone-600">
+              <p className="text-stone-600 break-all">
                 Hash: {certResult.coa.verificationHash}
               </p>
             </div>
           )}
         </section>
 
-        <section className="lg:col-span-6 bg-white border border-stone-200 p-6 space-y-4">
+        <section className="lg:col-span-6 bg-white border border-stone-200 p-4 sm:p-6 space-y-4">
           <h2 className="font-semibold text-sm uppercase text-stone-900 border-b border-stone-200 pb-3">
             Auction, Deposit & Shipping Terms
           </h2>

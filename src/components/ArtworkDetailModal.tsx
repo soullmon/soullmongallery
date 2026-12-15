@@ -15,6 +15,8 @@ import {
   Lock,
   Box,
   ShoppingBag,
+  Share2,
+  Check,
 } from 'lucide-react';
 import { api, type PublicAuction } from '../api';
 import {
@@ -117,6 +119,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
   const [bidLoading, setBidLoading] = useState(false);
   const [depositLoading, setDepositLoading] = useState(false);
   const [bidFeedback, setBidFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
 
   useEffect(() => {
     setViewMode('gallery');
@@ -363,9 +366,33 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
     }
   };
 
+  const handleShareArtwork = async () => {
+    const shareUrl = `${window.location.origin}/?artwork=${encodeURIComponent(artwork.id)}`;
+    const shareData = {
+      title: `${artwork.title} — soullmongallery`,
+      text: `${artwork.title} (${artwork.medium}, ${artwork.dimensions.label}) at soullmongallery`,
+      url: shareUrl,
+    };
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch {
+        // Fall back to clipboard copy if user dismissed or platform blocked share sheet
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 2200);
+    } catch {
+      setShareCopied(false);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2 sm:p-4 lg:p-6">
-      <div className="bg-white border border-stone-200 w-full max-w-5xl max-h-[92vh] lg:h-[85vh] overflow-y-auto lg:overflow-hidden relative shadow-2xl grid grid-cols-1 lg:grid-cols-12">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-0 sm:p-4 lg:p-6">
+      <div className="bg-white border border-stone-200 w-full max-w-5xl h-[100dvh] sm:h-auto sm:max-h-[92vh] lg:h-[85vh] overflow-y-auto lg:overflow-hidden relative shadow-2xl grid grid-cols-1 lg:grid-cols-12">
         <button
           onClick={onClose}
           aria-label="Close artwork details"
@@ -997,7 +1024,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                         <iframe
                           src={`${artwork.coa.documentUrl}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
                           title={`Certificate of Authenticity ${artwork.coa.certificateNo}`}
-                          className="w-full h-[380px] border-0 bg-white"
+                          className="w-full h-[280px] sm:h-[380px] border-0 bg-white"
                         />
                         <div
                           onContextMenu={(e) => e.preventDefault()}
@@ -1005,14 +1032,14 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                         />
                       </>
                     ) : (
-                      <div className="relative flex items-center justify-center p-4 min-h-[280px]">
+                      <div className="relative flex items-center justify-center p-4 min-h-[240px] sm:min-h-[280px]">
                         <img
                           src={artwork.coa.documentUrl}
                           alt={`Certificate of Authenticity ${artwork.title}`}
                           draggable={false}
                           referrerPolicy="no-referrer"
                           onContextMenu={(e) => e.preventDefault()}
-                          className="w-full max-h-[360px] object-contain pointer-events-none select-none"
+                          className="w-full max-h-[300px] sm:max-h-[360px] object-contain pointer-events-none select-none"
                         />
                         <div
                           onContextMenu={(e) => e.preventDefault()}
@@ -1036,7 +1063,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="bg-white border border-stone-300 w-full max-w-md p-6 shadow-sm space-y-4">
+                <div className="bg-white border border-stone-300 w-full max-w-md p-4 sm:p-6 shadow-sm space-y-4">
                   <div className="flex items-start justify-between border-b border-stone-200 pb-3">
                     <div>
                       <p className="text-[10px] uppercase tracking-widest text-stone-500">
@@ -1049,7 +1076,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                     <Award className="w-7 h-7 text-[#9A3412]" strokeWidth={1.5} />
                   </div>
 
-                  <dl className="grid grid-cols-2 gap-y-2.5 gap-x-4 text-xs">
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-y-2.5 gap-x-4 text-xs">
                     <div>
                       <dt className="text-stone-500">Certificate No.</dt>
                       <dd className="font-semibold text-stone-900 mt-0.5">
@@ -1109,22 +1136,42 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
         {/* Right Column: Compact Scrollable Specifications, Provenance & Live Auction / Buy Panel */}
         <div className="lg:col-span-5 p-4 sm:p-6 flex flex-col justify-between space-y-4 bg-white lg:h-full lg:overflow-y-auto">
           <div className="space-y-4">
-            <div className="pr-8">
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-stone-500">
-                <span>{artwork.accessionNumber}</span>
-                <span aria-hidden="true">·</span>
-                <span>{getCategoryLabel(artwork.category)}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-medium text-[#1E3A8A]">
-                  {ARTWORK_STATUS_LABEL[artwork.status] || artwork.status}
-                </span>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-stone-500">
+                  <span>{artwork.accessionNumber}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{getCategoryLabel(artwork.category)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-medium text-[#1E3A8A]">
+                    {ARTWORK_STATUS_LABEL[artwork.status] || artwork.status}
+                  </span>
+                </div>
+                <h2 className="font-serif-display uppercase text-xl sm:text-2xl font-semibold text-stone-900 mt-1.5 leading-snug">
+                  {artwork.title}
+                </h2>
+                <p className="text-xs sm:text-sm text-stone-600 mt-1">
+                  By {artwork.artist} · {artwork.year} · {artwork.edition}
+                </p>
               </div>
-              <h2 className="font-serif-display uppercase text-xl sm:text-2xl font-semibold text-stone-900 mt-1.5 leading-snug">
-                {artwork.title}
-              </h2>
-              <p className="text-xs sm:text-sm text-stone-600 mt-1">
-                By {artwork.artist} · {artwork.year} · {artwork.edition}
-              </p>
+              <button
+                type="button"
+                onClick={handleShareArtwork}
+                title="Share artwork link"
+                className="no-print shrink-0 inline-flex items-center gap-1.5 border border-stone-300 px-2.5 py-1.5 text-[11px] font-medium text-stone-700 hover:border-stone-900 hover:text-stone-900 transition-colors"
+              >
+                {shareCopied ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>Share</span>
+                  </>
+                )}
+              </button>
             </div>
 
             {/* Physical Specs DL */}
@@ -1269,18 +1316,18 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                               step={currency === 'IDR' ? auction.bidIncrement : 'any'}
                               value={bidAmount}
                               onChange={(e) => setBidAmount(e.target.value)}
-                              className="flex-1 border border-stone-300 bg-white px-2.5 py-1.5 text-sm tabular-nums focus:outline-none focus:border-[#1E3A8A]"
+                              className="flex-1 min-w-0 border border-stone-300 bg-white px-2.5 py-1.5 text-sm tabular-nums focus:outline-none focus:border-[#1E3A8A]"
                             />
                             <button
                               type="submit"
                               disabled={bidLoading}
-                              className="bg-[#1E3A8A] text-white px-4 py-1.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1C1917] transition-colors disabled:opacity-50 whitespace-nowrap"
+                              className="bg-[#1E3A8A] text-white px-4 py-1.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1C1917] transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
                             >
                               {bidLoading ? 'Placing...' : 'Place Bid'}
                             </button>
                           </div>
 
-                          <div className="flex gap-1.5 mt-1.5">
+                          <div className="flex flex-wrap gap-1.5 mt-1.5">
                             {[0, 1, 2, 5].map((steps) => {
                               const valIdr = minRequiredBid + steps * auction.bidIncrement;
                               return (

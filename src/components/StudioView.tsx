@@ -46,39 +46,32 @@ export const StudioView: React.FC<StudioViewProps> = ({
   return (
     <div className="max-w-[1280px] mx-auto px-3 sm:px-6 py-6 sm:py-8 space-y-8">
       {/* Artist Profile & Short Description */}
-      <section className="bg-white border border-stone-200 p-4 sm:p-5 md:p-6 flex flex-row items-center gap-4 md:gap-6">
-        <div className="w-16 h-16 sm:w-24 sm:h-24 shrink-0 bg-stone-100 overflow-hidden">
+      <section className="bg-white border border-stone-200 p-4 sm:p-5 md:p-6 grid grid-cols-[64px_1fr] sm:grid-cols-[96px_1fr] gap-x-3.5 gap-y-3 sm:gap-x-6 sm:gap-y-1.5 items-center sm:items-start">
+        <div className="w-16 h-16 sm:w-24 sm:h-24 shrink-0 bg-stone-100 overflow-hidden sm:row-span-2 sm:self-center">
           <ArtworkImage
             src={editorial.artistImage || '/profile.jpeg'}
             alt="Portrait of Artist Soullmon"
             className="w-full h-full object-cover"
           />
         </div>
-        <div className="flex-1 min-w-0 space-y-1.5">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <p className="text-[10px] sm:text-[11px] uppercase tracking-widest text-stone-500">
-                Artist Profile & Artwork Archive
-              </p>
-              <h1 className="font-serif-display uppercase text-xl sm:text-2xl font-semibold text-stone-900">
-                SOULLMON
-              </h1>
-            </div>
-            <div className="hidden sm:flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-stone-500">
-              <span>{editorial.artistOrigin}</span>
-              <span aria-hidden="true">·</span>
-              <span>{editorial.artistResidence}</span>
-            </div>
-          </div>
+        <div className="min-w-0">
+          <p className="text-[10px] sm:text-[11px] uppercase tracking-widest text-stone-500">
+            Artist Profile & Artwork Archive
+          </p>
+          <h1 className="font-serif-display uppercase text-xl sm:text-2xl font-semibold text-stone-900">
+            SOULLMON
+          </h1>
+        </div>
 
-          <p className="text-xs sm:text-sm text-stone-600 leading-relaxed max-w-3xl line-clamp-3 sm:line-clamp-none">
+        <div className="col-span-2 sm:col-span-1 sm:col-start-2 space-y-1.5 min-w-0">
+          <p className="text-xs sm:text-sm text-stone-600 leading-relaxed max-w-3xl">
             {editorial.artistBio}
           </p>
           <p className="text-[11px] sm:text-xs text-stone-500 pt-0.5">
             Services & Partnerships:{' '}
             <a
               href={`mailto:${settings?.studioEmail || 'studio@soullmongallery.com'}`}
-              className="text-stone-800 hover:underline"
+              className="text-stone-800 hover:underline break-all"
             >
               {settings?.studioEmail || 'studio@soullmongallery.com'}
             </a>

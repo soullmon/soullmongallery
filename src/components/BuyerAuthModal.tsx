@@ -42,8 +42,8 @@ export const BuyerAuthModal: React.FC<BuyerAuthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
-      <div className="bg-white border border-stone-200 w-full max-w-md p-8 relative shadow-xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-4">
+      <div className="bg-white border border-stone-200 w-full max-w-md p-5 sm:p-8 relative shadow-xl max-h-[94vh] overflow-y-auto">
         <button
           onClick={onClose}
           aria-label="Close authentication modal"

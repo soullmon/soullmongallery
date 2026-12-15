@@ -181,7 +181,7 @@ export const LiveAuctionsView: React.FC<LiveAuctionsViewProps> = ({
         </section>
       )}
 
-      <section className="bg-white border border-stone-200 p-6 md:p-8 space-y-3">
+      <section className="bg-white border border-stone-200 p-4 sm:p-6 md:p-8 space-y-3">
         <h3 className="font-serif-display uppercase text-xl font-semibold text-stone-900">
           Official Gallery Auction Rules
         </h3>
