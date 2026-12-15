@@ -14,6 +14,7 @@ import {
 } from './server/store';
 import {
   extractBearerUser,
+  hashOtpCode,
   hashPassword,
   rateLimit,
   requireAdmin,
@@ -21,6 +22,10 @@ import {
   sanitizeImageOrDocUrl,
   sanitizeText,
   signAuthToken,
+  validateAndNormalizeEmail,
+  validateStrongPassword,
+  verifyEmailDomainMx,
+  verifyOtpCode,
   verifyPassword,
   type AuthenticatedRequest,
 } from './server/security';
@@ -43,6 +48,7 @@ import {
 } from './server/payments';
 import {
   sendOrderConfirmationEmail,
+  sendRegistrationOtpEmail,
   sendShippingTrackingEmail,
   sendTestEmail,
 } from './server/mailer';
@@ -499,13 +505,271 @@ app.post(
   }
 );
 
+interface PendingBuyerRegistration {
+  name: string;
+  email: string;
+  passwordHash: string;
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+  lastSentAt: number;
+}
+
+const pendingBuyerRegistrations = new Map<string, PendingBuyerRegistration>();
+
+function pruneExpiredPendingRegistrations() {
+  const now = Date.now();
+  for (const [key, entry] of pendingBuyerRegistrations.entries()) {
+    if (entry.expiresAt <= now) {
+      pendingBuyerRegistrations.delete(key);
+    }
+  }
+}
+
+app.post(
+  '/api/auth/buyer-login',
+  rateLimit({ windowMs: 60000, max: 25, keyPrefix: 'buyer_login' }),
+  async (req, res) => {
+    const db = loadDb();
+    const email = sanitizeText(req.body?.email, 120).toLowerCase();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!email || !email.includes('@') || !password) {
+      res.status(400).json({ error: 'Please enter your collector email and password.' });
+      return;
+    }
+
+    const existing = db.accounts.find((a) => a.email === email && a.role === 'buyer');
+    if (!existing || !verifyPassword(password, existing.passwordHash)) {
+      res.status(401).json({ error: 'Incorrect collector email or password.' });
+      return;
+    }
+
+    const user = {
+      id: existing.id,
+      name: existing.name,
+      email: existing.email,
+      alias: existing.alias,
+      role: 'buyer' as const,
+      permissions: [] as AdminPermission[],
+    };
+    res.json({ token: signAuthToken(user), user });
+  }
+);
+
+app.post(
+  '/api/auth/buyer-register-request',
+  rateLimit({ windowMs: 10 * 60000, max: 12, keyPrefix: 'buyer_reg_req' }),
+  async (req, res) => {
+    pruneExpiredPendingRegistrations();
+    const db = loadDb();
+
+    const name = sanitizeText(req.body?.name, 80);
+    if (!name || name.length < 2 || !/[a-zA-Z]/.test(name)) {
+      res.status(400).json({ error: 'Please enter your full real name (at least 2 letters).' });
+      return;
+    }
+
+    const emailCheck = validateAndNormalizeEmail(req.body?.email);
+    if (!emailCheck.ok) {
+      res.status(400).json({ error: emailCheck.error });
+      return;
+    }
+    const { email, domain } = emailCheck;
+
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const confirmPassword =
+      typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
+    const pwCheck = validateStrongPassword(password);
+    if (!pwCheck.ok) {
+      res.status(400).json({ error: pwCheck.error });
+      return;
+    }
+    if (confirmPassword !== password) {
+      res.status(400).json({ error: 'Password and confirm password do not match.' });
+      return;
+    }
+
+    const alreadyExists = db.accounts.some((a) => a.email === email && a.role === 'buyer');
+    if (alreadyExists) {
+      res.status(409).json({
+        error: 'This email is already registered. Please switch to the Sign In tab.',
+      });
+      return;
+    }
+
+    const mxCheck = await verifyEmailDomainMx(domain);
+    if (!mxCheck.ok) {
+      res.status(400).json({ error: mxCheck.error });
+      return;
+    }
+
+    const caps = getPaymentCapabilities();
+    if (!caps.smtpConfigured) {
+      res.status(503).json({
+        error:
+          'Email verification (SMTP) is not active on this server yet. Account registration requires SMTP configuration so a 6-digit verification code can be sent to your real email.',
+      });
+      return;
+    }
+
+    const existingPending = pendingBuyerRegistrations.get(email);
+    const now = Date.now();
+    if (existingPending && now - existingPending.lastSentAt < 45 * 1000) {
+      const waitSec = Math.ceil((45 * 1000 - (now - existingPending.lastSentAt)) / 1000);
+      res.status(429).json({
+        error: `Verification code was just sent. Please wait ${waitSec}s before requesting a new code.`,
+      });
+      return;
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const entry: PendingBuyerRegistration = {
+      name,
+      email,
+      passwordHash: hashPassword(password),
+      codeHash: hashOtpCode(email, otpCode),
+      expiresAt: now + 10 * 60 * 1000,
+      attempts: 0,
+      lastSentAt: now,
+    };
+    pendingBuyerRegistrations.set(email, entry);
+
+    const mailRes = await sendRegistrationOtpEmail({
+      to: email,
+      name,
+      code: otpCode,
+      settings: db.settings,
+    });
+    if (!mailRes.sent) {
+      pendingBuyerRegistrations.delete(email);
+      res.status(502).json({
+        error:
+          mailRes.reason ||
+          'Failed to deliver verification email to that address. Please check your email and try again.',
+      });
+      return;
+    }
+
+    res.json({ ok: true, email, expiresInSeconds: 600 });
+  }
+);
+
+app.post(
+  '/api/auth/buyer-register-verify',
+  rateLimit({ windowMs: 10 * 60000, max: 20, keyPrefix: 'buyer_reg_verify' }),
+  async (req, res) => {
+    pruneExpiredPendingRegistrations();
+    const db = loadDb();
+
+    const emailCheck = validateAndNormalizeEmail(req.body?.email);
+    if (!emailCheck.ok) {
+      res.status(400).json({ error: emailCheck.error });
+      return;
+    }
+    const { email } = emailCheck;
+    const code = sanitizeText(req.body?.code, 12).replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(code)) {
+      res.status(400).json({ error: 'Please enter the 6-digit verification code sent to your email.' });
+      return;
+    }
+
+    const pending = pendingBuyerRegistrations.get(email);
+    if (!pending) {
+      res.status(410).json({
+        error: 'Verification session expired or was not found. Please request a new code.',
+      });
+      return;
+    }
+    if (pending.expiresAt <= Date.now()) {
+      pendingBuyerRegistrations.delete(email);
+      res.status(410).json({
+        error: 'Verification code has expired. Please request a new code.',
+      });
+      return;
+    }
+    if (pending.attempts >= 5) {
+      pendingBuyerRegistrations.delete(email);
+      res.status(429).json({
+        error: 'Too many invalid verification attempts. Please register again to get a new code.',
+      });
+      return;
+    }
+
+    if (!verifyOtpCode(email, code, pending.codeHash)) {
+      pending.attempts += 1;
+      const remaining = Math.max(0, 5 - pending.attempts);
+      if (remaining === 0) {
+        pendingBuyerRegistrations.delete(email);
+        res.status(429).json({
+          error: 'Too many invalid verification attempts. Please request a new code.',
+        });
+        return;
+      }
+      res.status(400).json({
+        error: `Incorrect verification code (${remaining} attempts remaining).`,
+      });
+      return;
+    }
+
+    if (db.accounts.some((a) => a.email === email && a.role === 'buyer')) {
+      pendingBuyerRegistrations.delete(email);
+      res.status(409).json({ error: 'Email already registered. Please sign in.' });
+      return;
+    }
+
+    pendingBuyerRegistrations.delete(email);
+
+    const buyerId = `usr-buy-${crypto.randomBytes(4).toString('hex')}`;
+    const aliasCode = crypto.randomBytes(2).toString('hex').toUpperCase();
+    const alias = `${pending.name.split(' ')[0]} #${aliasCode}`;
+    db.accounts.push({
+      id: buyerId,
+      name: pending.name,
+      email,
+      alias,
+      role: 'buyer',
+      permissions: [],
+      passwordHash: pending.passwordHash,
+      emailVerified: true,
+      createdAt: new Date().toISOString(),
+    });
+
+    addAuditLog(db, {
+      actorId: buyerId,
+      actorName: pending.name,
+      actorRole: 'buyer',
+      action: 'BUYER_REGISTERED',
+      targetType: 'account',
+      targetId: buyerId,
+      details: `Verified collector account created (${email}).`,
+    });
+    await saveDb();
+
+    const user = {
+      id: buyerId,
+      name: pending.name,
+      email,
+      alias,
+      role: 'buyer' as const,
+      permissions: [] as AdminPermission[],
+    };
+    res.json({ token: signAuthToken(user), user });
+  }
+);
+
 app.post(
   '/api/auth/buyer-session',
   rateLimit({ windowMs: 60000, max: 25, keyPrefix: 'buyer_auth' }),
   async (req, res) => {
     const db = loadDb();
     const mode = req.body?.mode === 'login' ? 'login' : 'register';
-    const name = sanitizeText(req.body?.name, 80);
+    if (mode !== 'login') {
+      res.status(400).json({
+        error: 'Account registration requires email verification. Please use the Create Account verification flow.',
+      });
+      return;
+    }
     const email = sanitizeText(req.body?.email, 120).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
@@ -515,66 +779,15 @@ app.post(
     }
 
     const existing = db.accounts.find((a) => a.email === email && a.role === 'buyer');
-    if (mode === 'login') {
-      if (!existing || !verifyPassword(password, existing.passwordHash)) {
-        res.status(401).json({ error: 'Incorrect collector email or password.' });
-        return;
-      }
-      const user = {
-        id: existing.id,
-        name: existing.name,
-        email: existing.email,
-        alias: existing.alias,
-        role: 'buyer' as const,
-        permissions: [] as AdminPermission[],
-      };
-      res.json({ token: signAuthToken(user), user });
+    if (!existing || !verifyPassword(password, existing.passwordHash)) {
+      res.status(401).json({ error: 'Incorrect collector email or password.' });
       return;
     }
-
-    // Register or quick collector access
-    if (existing) {
-      if (password && verifyPassword(password, existing.passwordHash)) {
-        const user = {
-          id: existing.id,
-          name: existing.name,
-          email: existing.email,
-          alias: existing.alias,
-          role: 'buyer' as const,
-          permissions: [] as AdminPermission[],
-        };
-        res.json({ token: signAuthToken(user), user });
-        return;
-      }
-      res.status(409).json({ error: 'Email already registered. Please use the Sign In tab.' });
-      return;
-    }
-
-    if (!name || password.length < 4) {
-      res.status(400).json({ error: 'Full name and password (min. 4 characters) are required.' });
-      return;
-    }
-
-    const buyerId = `usr-buy-${crypto.randomBytes(4).toString('hex')}`;
-    const aliasCode = crypto.randomBytes(2).toString('hex').toUpperCase();
-    const alias = `${name.split(' ')[0]} #${aliasCode}`;
-    db.accounts.push({
-      id: buyerId,
-      name,
-      email,
-      alias,
-      role: 'buyer',
-      permissions: [],
-      passwordHash: hashPassword(password),
-      createdAt: new Date().toISOString(),
-    });
-    await saveDb();
-
     const user = {
-      id: buyerId,
-      name,
-      email,
-      alias,
+      id: existing.id,
+      name: existing.name,
+      email: existing.email,
+      alias: existing.alias,
       role: 'buyer' as const,
       permissions: [] as AdminPermission[],
     };
@@ -1463,6 +1676,16 @@ app.get('/api/admin/overview', requireAdmin(), (_req, res) => {
     staffAccounts: db.accounts
       .filter((a) => a.role === 'owner' || a.role === 'staff')
       .map(({ passwordHash: _pw, ...safe }) => safe),
+    buyerAccounts: db.accounts
+      .filter((a) => a.role === 'buyer')
+      .map((a) => ({
+        id: a.id,
+        name: a.name,
+        email: a.email,
+        alias: a.alias,
+        emailVerified: Boolean(a.emailVerified),
+        createdAt: a.createdAt,
+      })),
     readiness: {
       storageMode: storage.mode,
       storageDetail: storage.detail,
@@ -1552,6 +1775,31 @@ function sanitizePreviewSettings(raw: unknown): ArtworkPreviewSettings | undefin
   return Object.keys(settings).length > 0 ? settings : undefined;
 }
 
+function syncEditorialFeaturedArtwork(
+  db: ReturnType<typeof loadDb>,
+  artwork: Artwork,
+  isNowFeatured: boolean
+) {
+  if (isNowFeatured) {
+    if (db.editorial.featuredArtworkId !== artwork.id) {
+      db.editorial.featuredBannerImage = '';
+    }
+    db.editorial.featuredArtworkId = artwork.id;
+    return;
+  }
+  if (db.editorial.featuredArtworkId === artwork.id) {
+    const fallback = db.artworks.find(
+      (a) =>
+        a.id !== artwork.id &&
+        a.featured &&
+        a.status !== 'draft' &&
+        a.status !== 'archived'
+    );
+    db.editorial.featuredArtworkId = fallback?.id || '';
+    db.editorial.featuredBannerImage = '';
+  }
+}
+
 app.post('/api/admin/artworks', requireAdmin('catalog'), async (req: AuthenticatedRequest, res) => {
   const db = loadDb();
   const body = req.body || {};
@@ -1639,6 +1887,9 @@ app.post('/api/admin/artworks', requireAdmin('catalog'), async (req: Authenticat
   };
 
   db.artworks.unshift(newArtwork);
+  if (newArtwork.featured) {
+    syncEditorialFeaturedArtwork(db, newArtwork, true);
+  }
   addAuditLog(db, {
     actorId: req.user!.id,
     actorName: req.user!.name,
@@ -1649,7 +1900,7 @@ app.post('/api/admin/artworks', requireAdmin('catalog'), async (req: Authenticat
     details: `Added artwork "${newArtwork.title}" (${newArtwork.accessionNumber}).`,
   });
   await saveDb();
-  broadcastSse('artwork:updated', { artwork: newArtwork });
+  broadcastSse('artwork:updated', { artwork: newArtwork, editorial: db.editorial });
   res.json({ artwork: newArtwork });
 });
 
@@ -1707,7 +1958,14 @@ app.put('/api/admin/artworks/:id', requireAdmin('catalog'), async (req: Authenti
     artwork.previewSettings =
       body.previewSettings === null ? undefined : sanitizePreviewSettings(body.previewSettings);
   }
-  if (body.featured !== undefined) artwork.featured = Boolean(body.featured);
+  if (body.featured !== undefined) {
+    const nextFeatured = Boolean(body.featured);
+    const prevFeatured = artwork.featured;
+    artwork.featured = nextFeatured;
+    if (nextFeatured !== prevFeatured) {
+      syncEditorialFeaturedArtwork(db, artwork, nextFeatured);
+    }
+  }
   if (body.weightKg !== undefined) artwork.weightKg = Math.max(0.1, Number(body.weightKg) || 1);
   if (body.widthCm || body.heightCm || body.depthCm) {
     const w = Math.max(1, Number(body.widthCm) || artwork.dimensions.widthCm);
@@ -1754,7 +2012,7 @@ app.put('/api/admin/artworks/:id', requireAdmin('catalog'), async (req: Authenti
     details: `Updated artwork "${artwork.title}" (status: ${artwork.status}).`,
   });
   await saveDb();
-  broadcastSse('artwork:updated', { artwork });
+  broadcastSse('artwork:updated', { artwork, editorial: db.editorial });
   res.json({ artwork });
 });
 
@@ -1803,9 +2061,14 @@ app.patch(
       res.status(404).json({ error: 'Artwork not found.' });
       return;
     }
-    artwork.featured =
-      typeof req.body?.featured === 'boolean' ? req.body.featured : !artwork.featured;
+    const setHeroOnly = Boolean(req.body?.setHero);
+    artwork.featured = setHeroOnly
+      ? true
+      : typeof req.body?.featured === 'boolean'
+        ? req.body.featured
+        : !artwork.featured;
     artwork.updatedAt = new Date().toISOString();
+    syncEditorialFeaturedArtwork(db, artwork, artwork.featured);
 
     addAuditLog(db, {
       actorId: req.user!.id,
@@ -1817,8 +2080,8 @@ app.patch(
       details: `${artwork.featured ? 'Marked' : 'Unmarked'} "${artwork.title}" as Featured Work.`,
     });
     await saveDb();
-    broadcastSse('artwork:updated', { artwork });
-    res.json({ artwork });
+    broadcastSse('artwork:updated', { artwork, editorial: db.editorial });
+    res.json({ artwork, editorial: db.editorial });
   }
 );
 
@@ -1833,6 +2096,7 @@ app.delete(
       return;
     }
     const removed = db.artworks[idx];
+    syncEditorialFeaturedArtwork(db, removed, false);
 
     // Cancel any active/scheduled/paused auction linked to this artwork and refund held deposits
     let auctionMutated = false;
@@ -2847,6 +3111,33 @@ app.delete('/api/admin/staff/:id', requireAdmin(), async (req: AuthenticatedRequ
     targetType: 'account',
     targetId: removed.id,
     details: `Removed staff account access for ${removed.email}.`,
+  });
+  await saveDb();
+  res.json({ ok: true });
+});
+
+app.delete('/api/admin/buyers/:id', requireAdmin(), async (req: AuthenticatedRequest, res) => {
+  if (req.user!.role !== 'owner') {
+    res.status(403).json({ error: 'Only the Owner can remove collector accounts.' });
+    return;
+  }
+  const db = loadDb();
+  const idx = db.accounts.findIndex((a) => a.id === req.params.id && a.role === 'buyer');
+  if (idx === -1) {
+    res.status(404).json({ error: 'Collector account not found.' });
+    return;
+  }
+  const removed = db.accounts[idx];
+  db.accounts.splice(idx, 1);
+
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: 'owner',
+    action: 'REMOVE_BUYER',
+    targetType: 'account',
+    targetId: removed.id,
+    details: `Removed collector account ${removed.name} (${removed.email}).`,
   });
   await saveDb();
   res.json({ ok: true });

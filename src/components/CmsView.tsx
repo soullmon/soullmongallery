@@ -2301,6 +2301,28 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                   )}
 
                   <div className="overflow-x-auto border border-stone-200">
+                    {(() => {
+                      const activeHeroFeaturedArt =
+                        (overview.editorial.featuredArtworkId
+                          ? overview.artworks.find(
+                              (a) =>
+                                a.id === overview.editorial.featuredArtworkId &&
+                                a.status !== 'draft' &&
+                                a.status !== 'archived'
+                            )
+                          : undefined) ||
+                        overview.artworks.find(
+                          (a) =>
+                            a.featured &&
+                            a.status !== 'draft' &&
+                            a.status !== 'archived'
+                        ) ||
+                        overview.artworks.find(
+                          (a) => a.status !== 'draft' && a.status !== 'archived'
+                        );
+                      const activeHeroFeaturedId = activeHeroFeaturedArt?.id || '';
+
+                      return (
                     <table className="w-full text-left text-xs">
                       <thead className="bg-[#FBF9F5] border-b border-stone-200 text-stone-500 uppercase">
                         <tr>
@@ -2314,7 +2336,9 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-stone-200">
-                        {visibleArtworks.map((art) => (
+                        {visibleArtworks.map((art) => {
+                          const isHeroFeatured = art.id === activeHeroFeaturedId;
+                          return (
                           <tr key={art.id} className="hover:bg-stone-50">
                             <td className="py-3 px-4">
                               <div className="flex items-center gap-3">
@@ -2372,30 +2396,70 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               </select>
                             </td>
                             <td className="py-3 px-4 text-center">
-                              <button
-                                type="button"
-                                aria-label={`Toggle featured ${art.title}`}
-                                onClick={async () => {
-                                  const res = await api.adminToggleArtworkFeatured(art.id);
-                                  notifyAction(
-                                    res.artwork.featured
-                                      ? `"${art.title}" marked as Featured Work.`
-                                      : `"${art.title}" removed from Featured Works.`
-                                  );
-                                }}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 border text-[11px] font-medium transition-colors ${
-                                  art.featured
-                                    ? 'border-amber-300 bg-amber-50 text-amber-800'
-                                    : 'border-stone-200 bg-white text-stone-500 hover:text-stone-900'
-                                }`}
-                              >
-                                <Star
-                                  className={`w-3.5 h-3.5 ${
-                                    art.featured ? 'fill-amber-500 text-amber-500' : ''
+                              <div className="inline-flex flex-col items-center gap-1">
+                                <button
+                                  type="button"
+                                  aria-label={`Toggle featured ${art.title}`}
+                                  onClick={async () => {
+                                    setCmsError('');
+                                    try {
+                                      const res = await api.adminToggleArtworkFeatured(art.id);
+                                      notifyAction(
+                                        res.artwork.featured
+                                          ? `"${art.title}" is now Featured on Homepage Hero.`
+                                          : `"${art.title}" removed from Featured Works.`
+                                      );
+                                    } catch (err) {
+                                      setCmsError(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Failed to update featured status.'
+                                      );
+                                    }
+                                  }}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 border text-[11px] font-medium transition-colors ${
+                                    isHeroFeatured
+                                      ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
+                                      : art.featured
+                                        ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                        : 'border-stone-200 bg-white text-stone-500 hover:text-stone-900'
                                   }`}
-                                />
-                                {art.featured ? 'Featured' : 'Set'}
-                              </button>
+                                >
+                                  <Star
+                                    className={`w-3.5 h-3.5 ${
+                                      art.featured ? 'fill-amber-500 text-amber-500' : ''
+                                    }`}
+                                  />
+                                  {isHeroFeatured
+                                    ? 'Hero Featured'
+                                    : art.featured
+                                      ? 'Featured'
+                                      : 'Set'}
+                                </button>
+                                {art.featured && !isHeroFeatured && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      setCmsError('');
+                                      try {
+                                        await api.adminToggleArtworkFeatured(art.id, true, true);
+                                        notifyAction(
+                                          `"${art.title}" promoted to Homepage Hero Featured.`
+                                        );
+                                      } catch (err) {
+                                        setCmsError(
+                                          err instanceof Error
+                                            ? err.message
+                                            : 'Failed to set Hero Featured.'
+                                        );
+                                      }
+                                    }}
+                                    className="text-[10px] font-medium text-[#1E3A8A] hover:underline"
+                                  >
+                                    Show on Hero
+                                  </button>
+                                )}
+                              </div>
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-3">
@@ -2436,9 +2500,12 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               </div>
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -2906,6 +2973,9 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                           {artworksList.map((art) => (
                             <option key={art.id} value={art.id}>
                               {art.title} ({art.accessionNumber})
+                              {art.status === 'draft' || art.status === 'archived'
+                                ? ` [${art.status.toUpperCase()} — hidden on storefront]`
+                                : ''}
                             </option>
                           ))}
                         </select>
@@ -2975,6 +3045,14 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                     </div>
                   );
                 })()}
+                <div className="lg:col-span-2 flex justify-end pt-1">
+                  <button
+                    type="submit"
+                    className="bg-[#1E3A8A] text-white px-5 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-blue-900"
+                  >
+                    Save Hero &amp; Featured Changes
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -3287,11 +3365,11 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                           : 'PAYMENT_WEBHOOK_SECRET / STRIPE_WEBHOOK_SECRET missing',
                       },
                       {
-                        label: 'Transactional Email (SMTP)',
+                        label: 'Transactional Email & Registration OTP (SMTP)',
                         ready: overview.readiness.smtpConfigured,
                         status: overview.readiness.smtpConfigured
-                          ? `Sending from ${settingsDraft.orderEmail || 'order@soullmongallery.com'}`
-                          : 'SMTP_HOST / SMTP_USER / SMTP_PASS missing',
+                          ? `Sending orders & 6-digit verification codes from ${settingsDraft.orderEmail || 'order@soullmongallery.com'}`
+                          : 'SMTP_HOST / SMTP_USER / SMTP_PASS missing (required for collector email verification)',
                       },
                     ].map((item) => (
                       <div
@@ -3758,6 +3836,63 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                       </div>
                     ))}
                   </div>
+                </section>
+              )}
+
+              {/* Registered Collector Accounts (Owner Only) */}
+              {adminUser.role === 'owner' && (
+                <section className="bg-white border border-stone-200 p-6 space-y-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-3">
+                    <div>
+                      <h3 className="font-serif-display uppercase text-xl font-semibold text-stone-900">
+                        Registered Collector Accounts ({overview.buyerAccounts?.length || 0})
+                      </h3>
+                      <p className="text-[11px] text-stone-500 mt-0.5">
+                        New accounts require real non-disposable domains, active MX records, and 6-digit email OTP verification. Remove any older unverified/test accounts below.
+                      </p>
+                    </div>
+                  </div>
+
+                  {!overview.buyerAccounts || overview.buyerAccounts.length === 0 ? (
+                    <p className="text-stone-500">No collector accounts registered yet.</p>
+                  ) : (
+                    <div className="divide-y divide-stone-200 border border-stone-200">
+                      {overview.buyerAccounts.map((acc) => (
+                        <div key={acc.id} className="p-3 flex items-center justify-between gap-4">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-stone-900">{acc.name}</span>
+                              <span className="text-stone-600">{acc.email}</span>
+                              <span
+                                className={`px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+                                  acc.emailVerified
+                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                }`}
+                              >
+                                {acc.emailVerified ? 'Email Verified' : 'Legacy / Unverified'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-stone-500 mt-0.5">
+                              Bidder Alias: {acc.alias} · Registered {formatDateTime(acc.createdAt)}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.adminDeleteBuyer(acc.id);
+                              notifyAction(`Collector account ${acc.email} removed.`);
+                            }}
+                            className="text-red-700 hover:text-red-900 p-1 shrink-0"
+                            aria-label={`Remove collector ${acc.email}`}
+                            title="Delete collector account"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </section>
               )}
 

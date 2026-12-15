@@ -308,6 +308,15 @@ export interface StaffAccount {
   createdAt: string;
 }
 
+export interface CollectorAccount {
+  id: string;
+  name: string;
+  email: string;
+  alias: string;
+  emailVerified: boolean;
+  createdAt: string;
+}
+
 export interface AuthSessionUser {
   id: string;
   name: string;

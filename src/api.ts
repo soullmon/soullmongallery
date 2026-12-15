@@ -3,6 +3,7 @@ import type {
   AuctionSession,
   AuditLog,
   AuthSessionUser,
+  CollectorAccount,
   DepositRecord,
   EditorialContent,
   GalleryCategory,
@@ -51,6 +52,7 @@ export interface AdminOverviewResponse {
   settings: SystemSettings;
   auditLogs: AuditLog[];
   staffAccounts: StaffAccount[];
+  buyerAccounts?: CollectorAccount[];
   readiness?: ReadinessReport;
   serverTime: number;
 }
@@ -156,6 +158,35 @@ export const api = {
     password: string;
   }) =>
     apiRequest<{ token: string; user: AuthSessionUser }>('/api/auth/buyer-session', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'none',
+    }),
+
+  buyerLogin: (payload: { email: string; password: string }) =>
+    apiRequest<{ token: string; user: AuthSessionUser }>('/api/auth/buyer-login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'none',
+    }),
+
+  buyerRegisterRequest: (payload: {
+    name: string;
+    email: string;
+    password: string;
+    confirmPassword: string;
+  }) =>
+    apiRequest<{ ok: boolean; email: string; expiresInSeconds: number }>(
+      '/api/auth/buyer-register-request',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        tokenMode: 'none',
+      }
+    ),
+
+  buyerRegisterVerify: (payload: { email: string; code: string }) =>
+    apiRequest<{ token: string; user: AuthSessionUser }>('/api/auth/buyer-register-verify', {
       method: 'POST',
       body: JSON.stringify(payload),
       tokenMode: 'none',
@@ -310,12 +341,15 @@ export const api = {
       tokenMode: 'admin',
     }),
 
-  adminToggleArtworkFeatured: (id: string, featured?: boolean) =>
-    apiRequest<{ artwork: Artwork }>(`/api/admin/artworks/${id}/featured`, {
-      method: 'PATCH',
-      body: JSON.stringify({ featured }),
-      tokenMode: 'admin',
-    }),
+  adminToggleArtworkFeatured: (id: string, featured?: boolean, setHero?: boolean) =>
+    apiRequest<{ artwork: Artwork; editorial?: EditorialContent }>(
+      `/api/admin/artworks/${id}/featured`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ featured, setHero }),
+        tokenMode: 'admin',
+      }
+    ),
 
   adminDeleteArtwork: (id: string) =>
     apiRequest<{ ok: boolean }>(`/api/admin/artworks/${id}`, {
@@ -472,6 +506,12 @@ export const api = {
 
   adminDeleteStaff: (id: string) =>
     apiRequest<{ ok: boolean }>(`/api/admin/staff/${id}`, {
+      method: 'DELETE',
+      tokenMode: 'admin',
+    }),
+
+  adminDeleteBuyer: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/buyers/${id}`, {
       method: 'DELETE',
       tokenMode: 'admin',
     }),

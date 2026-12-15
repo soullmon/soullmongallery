@@ -921,6 +921,7 @@ export const App: React.FC = () => {
       <BuyerAuthModal
         open={authModalOpen}
         promptNotice={authPromptNotice}
+        smtpConfigured={Boolean(bootstrap?.paymentCapabilities?.smtpConfigured)}
         onClose={() => {
           setAuthModalOpen(false);
           setPendingCartCheckout(false);

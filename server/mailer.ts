@@ -194,6 +194,40 @@ export async function sendAuctionWonEmail(
   return sendGalleryMail({ to: order.buyerEmail, subject, html, text, replyTo: orderEmail });
 }
 
+export async function sendRegistrationOtpEmail(params: {
+  to: string;
+  name: string;
+  code: string;
+  settings: SystemSettings;
+}): Promise<EmailSendResult> {
+  const orderEmail = params.settings.orderEmail || 'order@soullmongallery.com';
+  const domain = params.settings.galleryDomain || 'soullmongallery.com';
+  const subject = `${params.code} — Verification Code for ${domain}`;
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1c1917;line-height:1.6;">
+      <p style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#78716c;">soullmongallery · ${escapeHtml(domain)}</p>
+      <h2 style="margin:4px 0 12px;">Verify Your Collector Email</h2>
+      <p>Hello ${escapeHtml(params.name)},</p>
+      <p>Use the verification code below to activate your collector account on <strong>${escapeHtml(domain)}</strong>. This code expires in 10 minutes.</p>
+      <div style="margin:20px 0;padding:16px;background:#fbf9f5;border:1px solid #d6d3d1;text-align:center;">
+        <span style="font-size:28px;font-weight:700;letter-spacing:6px;color:#1e3a8a;">${escapeHtml(params.code)}</span>
+      </div>
+      <p style="font-size:12px;color:#57534e;">If you did not request this account, please ignore this email.</p>
+      <p style="font-size:12px;color:#78716c;margin-top:20px;border-top:1px solid #e7e5e4;padding-top:12px;">
+        Gallery support: <a href="mailto:${escapeHtml(orderEmail)}">${escapeHtml(orderEmail)}</a>
+      </p>
+    </div>
+  `;
+  const text = `Your soullmongallery verification code is: ${params.code}\nThis code expires in 10 minutes.\nSupport: ${orderEmail}`;
+  return sendGalleryMail({
+    to: params.to,
+    subject,
+    html,
+    text,
+    replyTo: orderEmail,
+  });
+}
+
 export async function sendTestEmail(
   recipientEmail: string,
   settings: SystemSettings
