@@ -182,7 +182,6 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
   const [rulesText, setRulesText] = useState('');
   const [settingsDraft, setSettingsDraft] = useState<SystemSettings | null>(null);
   const [heroBannerUploading, setHeroBannerUploading] = useState(false);
-  const [featuredBannerUploading, setFeaturedBannerUploading] = useState(false);
 
   // Staff creation form
   const [staffForm, setStaffForm] = useState({
@@ -697,14 +696,12 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
   };
 
   const handleEditorialImageUpload = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-    target: 'heroBannerImage' | 'featuredBannerImage'
+    e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = e.target.files?.[0];
     if (!file || !editorialDraft) return;
     setCmsError('');
-    if (target === 'heroBannerImage') setHeroBannerUploading(true);
-    else setFeaturedBannerUploading(true);
+    setHeroBannerUploading(true);
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -720,15 +717,14 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
         mimeType: file.type,
         base64Data: dataUrl,
       });
-      setEditorialDraft((prev) => (prev ? { ...prev, [target]: res.imageUrl } : prev));
-      setCmsFeedback(
-        `${target === 'heroBannerImage' ? 'Hero background image' : 'Featured spotlight image'} uploaded. Click Save Editorial Content to apply.`
+      setEditorialDraft((prev) =>
+        prev ? { ...prev, heroBannerImage: res.imageUrl } : prev
       );
+      setCmsFeedback('Hero background image uploaded. Click Save Hero Changes to apply.');
     } catch (err) {
       setCmsError(err instanceof Error ? err.message : 'Failed to upload image.');
     } finally {
-      if (target === 'heroBannerImage') setHeroBannerUploading(false);
-      else setFeaturedBannerUploading(false);
+      setHeroBannerUploading(false);
       e.target.value = '';
     }
   };
@@ -1374,7 +1370,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                         Catalog, Provenance & Preview Settings
                       </h2>
                       <p className="text-xs text-stone-500 mt-0.5">
-                        Edit any product specification, provenance history, preview environment, featured status, or delete artworks.
+                        Click the star on any artwork to feature it on the Homepage Hero. Star multiple works to display them as Hero slide cards.
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -1400,7 +1396,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                           }`}
                         >
                           <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                          Featured Works ({featuredCount})
+                          Featured Slides ({featuredCount})
                         </button>
                       </div>
 
@@ -1410,7 +1406,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                         className="border border-stone-300 bg-white text-stone-700 hover:border-stone-900 px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"
                       >
                         <ImagePlus className="w-3.5 h-3.5" />
-                        Hero &amp; Featured Images
+                        Hero Background
                       </button>
 
                       <button
@@ -2301,28 +2297,6 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                   )}
 
                   <div className="overflow-x-auto border border-stone-200">
-                    {(() => {
-                      const activeHeroFeaturedArt =
-                        (overview.editorial.featuredArtworkId
-                          ? overview.artworks.find(
-                              (a) =>
-                                a.id === overview.editorial.featuredArtworkId &&
-                                a.status !== 'draft' &&
-                                a.status !== 'archived'
-                            )
-                          : undefined) ||
-                        overview.artworks.find(
-                          (a) =>
-                            a.featured &&
-                            a.status !== 'draft' &&
-                            a.status !== 'archived'
-                        ) ||
-                        overview.artworks.find(
-                          (a) => a.status !== 'draft' && a.status !== 'archived'
-                        );
-                      const activeHeroFeaturedId = activeHeroFeaturedArt?.id || '';
-
-                      return (
                     <table className="w-full text-left text-xs">
                       <thead className="bg-[#FBF9F5] border-b border-stone-200 text-stone-500 uppercase">
                         <tr>
@@ -2336,9 +2310,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-stone-200">
-                        {visibleArtworks.map((art) => {
-                          const isHeroFeatured = art.id === activeHeroFeaturedId;
-                          return (
+                        {visibleArtworks.map((art) => (
                           <tr key={art.id} className="hover:bg-stone-50">
                             <td className="py-3 px-4">
                               <div className="flex items-center gap-3">
@@ -2396,70 +2368,39 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               </select>
                             </td>
                             <td className="py-3 px-4 text-center">
-                              <div className="inline-flex flex-col items-center gap-1">
-                                <button
-                                  type="button"
-                                  aria-label={`Toggle featured ${art.title}`}
-                                  onClick={async () => {
-                                    setCmsError('');
-                                    try {
-                                      const res = await api.adminToggleArtworkFeatured(art.id);
-                                      notifyAction(
-                                        res.artwork.featured
-                                          ? `"${art.title}" is now Featured on Homepage Hero.`
-                                          : `"${art.title}" removed from Featured Works.`
-                                      );
-                                    } catch (err) {
-                                      setCmsError(
-                                        err instanceof Error
-                                          ? err.message
-                                          : 'Failed to update featured status.'
-                                      );
-                                    }
-                                  }}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1 border text-[11px] font-medium transition-colors ${
-                                    isHeroFeatured
-                                      ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
-                                      : art.featured
-                                        ? 'border-amber-300 bg-amber-50 text-amber-800'
-                                        : 'border-stone-200 bg-white text-stone-500 hover:text-stone-900'
+                              <button
+                                type="button"
+                                aria-label={`Toggle featured ${art.title}`}
+                                onClick={async () => {
+                                  setCmsError('');
+                                  try {
+                                    const res = await api.adminToggleArtworkFeatured(art.id);
+                                    notifyAction(
+                                      res.artwork.featured
+                                        ? `"${art.title}" starred — added to Hero Featured slides.`
+                                        : `"${art.title}" unstarred — removed from Hero Featured slides.`
+                                    );
+                                  } catch (err) {
+                                    setCmsError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Failed to update featured status.'
+                                    );
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 border text-[11px] font-medium transition-colors ${
+                                  art.featured
+                                    ? 'border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                    : 'border-stone-200 bg-white text-stone-500 hover:border-stone-400 hover:text-stone-900'
+                                }`}
+                              >
+                                <Star
+                                  className={`w-3.5 h-3.5 ${
+                                    art.featured ? 'fill-amber-500 text-amber-500' : ''
                                   }`}
-                                >
-                                  <Star
-                                    className={`w-3.5 h-3.5 ${
-                                      art.featured ? 'fill-amber-500 text-amber-500' : ''
-                                    }`}
-                                  />
-                                  {isHeroFeatured
-                                    ? 'Hero Featured'
-                                    : art.featured
-                                      ? 'Featured'
-                                      : 'Set'}
-                                </button>
-                                {art.featured && !isHeroFeatured && (
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      setCmsError('');
-                                      try {
-                                        await api.adminToggleArtworkFeatured(art.id, true, true);
-                                        notifyAction(
-                                          `"${art.title}" promoted to Homepage Hero Featured.`
-                                        );
-                                      } catch (err) {
-                                        setCmsError(
-                                          err instanceof Error
-                                            ? err.message
-                                            : 'Failed to set Hero Featured.'
-                                        );
-                                      }
-                                    }}
-                                    className="text-[10px] font-medium text-[#1E3A8A] hover:underline"
-                                  >
-                                    Show on Hero
-                                  </button>
-                                )}
-                              </div>
+                                />
+                                {art.featured ? 'Featured' : 'Set'}
+                              </button>
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-3">
@@ -2500,12 +2441,9 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               </div>
                             </td>
                           </tr>
-                          );
-                        })}
+                        ))}
                       </tbody>
                     </table>
-                      );
-                    })()}
                   </div>
                 </div>
               </div>
@@ -2896,7 +2834,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                         type="file"
                         accept="image/jpeg,image/png,image/webp"
                         disabled={heroBannerUploading}
-                        onChange={(e) => handleEditorialImageUpload(e, 'heroBannerImage')}
+                        onChange={handleEditorialImageUpload}
                         className="hidden"
                       />
                     </label>
@@ -2929,118 +2867,94 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                   </div>
                 </div>
 
-                {/* 2. Featured Spotlight Card & Image */}
+                {/* 2. Hero Featured Slide Cards (Starred Artworks) */}
                 {(() => {
-                  const artworksList = overview?.artworks || [];
-                  const resolvedFeaturedArt =
-                    (editorialDraft.featuredArtworkId
-                      ? artworksList.find((a) => a.id === editorialDraft.featuredArtworkId)
-                      : undefined) ||
-                    artworksList.find((a) => a.featured) ||
-                    artworksList[0] ||
-                    null;
-                  const previewFeaturedSrc =
-                    editorialDraft.featuredBannerImage || resolvedFeaturedArt?.images[0] || '';
+                  const starredList = (overview?.artworks || []).filter((a) => a.featured);
+                  const liveSlides = starredList.filter(
+                    (a) => a.status !== 'draft' && a.status !== 'archived'
+                  );
 
                   return (
-                    <div className="space-y-3 bg-white border border-stone-200 p-4">
-                      <div>
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-700">
-                          2. Featured Work &amp; Featured Card Image
-                        </p>
-                        <p className="text-[11px] text-stone-500 mt-0.5">
-                          Choose which artwork appears in the Hero Featured card and optionally upload a custom Featured image.
-                        </p>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] text-stone-600 mb-1 font-medium">
-                          Featured Artwork on Homepage Hero
-                        </label>
-                        <select
-                          value={editorialDraft.featuredArtworkId || ''}
-                          onChange={(e) =>
-                            setEditorialDraft({
-                              ...editorialDraft,
-                              featuredArtworkId: e.target.value,
-                            })
-                          }
-                          className="w-full border border-stone-300 bg-white px-3 py-2 text-xs"
-                        >
-                          <option value="">
-                            Auto — First Starred Featured Work
-                          </option>
-                          {artworksList.map((art) => (
-                            <option key={art.id} value={art.id}>
-                              {art.title} ({art.accessionNumber})
-                              {art.status === 'draft' || art.status === 'archived'
-                                ? ` [${art.status.toUpperCase()} — hidden on storefront]`
-                                : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="relative h-36 bg-stone-100 overflow-hidden border border-stone-200 flex items-center justify-center">
-                        {previewFeaturedSrc ? (
-                          <ArtworkImage
-                            src={previewFeaturedSrc}
-                            alt={resolvedFeaturedArt?.title || 'Featured work preview'}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <span className="text-stone-400 text-[11px]">No featured image available</span>
-                        )}
-                        {resolvedFeaturedArt && (
-                          <span className="absolute bottom-1.5 left-1.5 bg-black/75 text-white px-2 py-0.5 text-[10px] uppercase tracking-wider">
-                            {editorialDraft.featuredBannerImage
-                              ? `Custom Image · ${resolvedFeaturedArt.title}`
-                              : `Cover · ${resolvedFeaturedArt.title}`}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <label className="inline-flex items-center gap-1.5 bg-[#1C1917] text-white px-3 py-1.5 text-xs font-medium cursor-pointer hover:bg-[#1E3A8A]">
-                          <Upload className="w-3.5 h-3.5" />
-                          {featuredBannerUploading ? 'Uploading...' : 'Upload Featured Image'}
-                          <input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp"
-                            disabled={featuredBannerUploading}
-                            onChange={(e) => handleEditorialImageUpload(e, 'featuredBannerImage')}
-                            className="hidden"
-                          />
-                        </label>
-                        {editorialDraft.featuredBannerImage && (
+                    <div className="space-y-3 bg-white border border-stone-200 p-4 flex flex-col justify-between">
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-700">
+                              2. Hero Featured Slide Cards ({liveSlides.length})
+                            </p>
+                            <p className="text-[11px] text-stone-500 mt-0.5">
+                              Every starred artwork in Catalog appears as a Hero Featured slide card using its own primary photo.
+                            </p>
+                          </div>
                           <button
                             type="button"
-                            onClick={() =>
-                              setEditorialDraft({ ...editorialDraft, featuredBannerImage: '' })
-                            }
-                            className="border border-stone-300 px-2.5 py-1.5 text-stone-700 hover:border-stone-900"
+                            onClick={() => setActiveTab('catalog')}
+                            className="shrink-0 border border-stone-300 px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:border-stone-900"
                           >
-                            Use Artwork Photo
+                            Manage Stars
                           </button>
-                        )}
-                      </div>
+                        </div>
 
-                      <div>
-                        <label className="block text-[11px] text-stone-500 mb-1">
-                          Custom Featured Image URL (Optional — leave blank to use artwork&apos;s primary photo)
-                        </label>
-                        <input
-                          type="text"
-                          value={editorialDraft.featuredBannerImage || ''}
-                          onChange={(e) =>
-                            setEditorialDraft({
-                              ...editorialDraft,
-                              featuredBannerImage: e.target.value,
-                            })
-                          }
-                          placeholder="Leave blank to use selected artwork's Primary Cover..."
-                          className="w-full border border-stone-300 px-3 py-1.5 text-xs"
-                        />
+                        {starredList.length === 0 ? (
+                          <div className="border border-dashed border-stone-300 bg-[#FBF9F5] p-5 text-center text-[11px] text-stone-500">
+                            No artworks are starred yet. Star one or more works in Catalog &amp; COA to feature them on the Hero slider.
+                          </div>
+                        ) : (
+                          <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                            {starredList.map((art, idx) => {
+                              const hiddenOnStorefront =
+                                art.status === 'draft' || art.status === 'archived';
+                              return (
+                                <div
+                                  key={art.id}
+                                  className="flex items-center justify-between gap-3 border border-stone-200 bg-[#FBF9F5] p-2"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span className="text-[10px] font-semibold text-stone-500 w-4 shrink-0 tabular-nums">
+                                      #{idx + 1}
+                                    </span>
+                                    <div className="w-10 h-10 shrink-0 bg-stone-100 overflow-hidden">
+                                      <ArtworkImage src={art.images[0]} alt={art.title} />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="font-medium text-stone-900 truncate">
+                                        {art.title}
+                                      </p>
+                                      <p className="text-[10px] text-stone-500 truncate">
+                                        {art.accessionNumber}
+                                        {hiddenOnStorefront
+                                          ? ` · ${art.status.toUpperCase()} (hidden publicly)`
+                                          : ''}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      setCmsError('');
+                                      try {
+                                        await api.adminToggleArtworkFeatured(art.id, false);
+                                        notifyAction(
+                                          `"${art.title}" removed from Hero Featured slides.`
+                                        );
+                                      } catch (err) {
+                                        setCmsError(
+                                          err instanceof Error
+                                            ? err.message
+                                            : 'Failed to update featured status.'
+                                        );
+                                      }
+                                    }}
+                                    className="shrink-0 inline-flex items-center gap-1 border border-stone-300 bg-white px-2 py-1 text-[10px] text-red-700 hover:border-red-700"
+                                  >
+                                    <X className="w-3 h-3" />
+                                    Unstar
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -3050,7 +2964,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                     type="submit"
                     className="bg-[#1E3A8A] text-white px-5 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-blue-900"
                   >
-                    Save Hero &amp; Featured Changes
+                    Save Hero &amp; Editorial Changes
                   </button>
                 </div>
               </div>

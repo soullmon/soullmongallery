@@ -1,5 +1,14 @@
-import React, { useMemo, useState } from 'react';
-import { Search, Gavel, ArrowRight, Clock, ShoppingBag, Check } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Search,
+  Gavel,
+  ArrowRight,
+  Clock,
+  ShoppingBag,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
 import type { PublicAuction } from '../api';
 import {
   ARTWORK_STATUS_LABEL,
@@ -101,13 +110,35 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     });
   }, [artworks, category, statusFilter, sizeFilter, priceFilter, searchQuery, auctionByArtwork]);
 
-  const featuredArtwork =
-    (editorial.featuredArtworkId
-      ? artworks.find((a) => a.id === editorial.featuredArtworkId)
-      : undefined) ||
-    artworks.find((a) => a.featured) ||
-    artworks[0] ||
-    null;
+  const featuredSlides = useMemo(() => {
+    const starred = artworks.filter((a) => a.featured);
+    if (starred.length > 0) return starred;
+    return artworks.length > 0 ? [artworks[0]] : [];
+  }, [artworks]);
+
+  const [featuredSlideIdx, setFeaturedSlideIdx] = useState(0);
+  const [isFeaturedPaused, setIsFeaturedPaused] = useState(false);
+  const featuredTouchStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (featuredSlides.length <= 1) {
+      setFeaturedSlideIdx(0);
+    } else if (featuredSlideIdx >= featuredSlides.length) {
+      setFeaturedSlideIdx(0);
+    }
+  }, [featuredSlides.length, featuredSlideIdx]);
+
+  useEffect(() => {
+    if (featuredSlides.length <= 1 || isFeaturedPaused) return;
+    const timer = window.setInterval(() => {
+      setFeaturedSlideIdx((prev) => (prev + 1) % featuredSlides.length);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [featuredSlides.length, isFeaturedPaused]);
+
+  const safeSlideIdx =
+    featuredSlides.length > 0 ? featuredSlideIdx % featuredSlides.length : 0;
+  const featuredArtwork = featuredSlides[safeSlideIdx] || null;
   const activeAuctionCount = auctions.filter((a) => a.status === 'active').length;
 
   return (
@@ -166,35 +197,117 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           </div>
 
           {featuredArtwork && (
-            <div className="lg:col-span-5">
-              <button
-                type="button"
-                onClick={() => onSelectArtwork(featuredArtwork)}
-                className="relative w-full h-44 sm:h-48 lg:h-52 overflow-hidden text-left group shadow-md"
-              >
-                <ArtworkImage
-                  src={editorial.featuredBannerImage || featuredArtwork.images[0]}
-                  alt={featuredArtwork.title}
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-                />
-                <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
-                <div className="absolute bottom-0 left-0 right-0 p-4 text-white flex items-end justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-[10px] uppercase tracking-widest text-stone-200">
-                      Featured · {featuredArtwork.accessionNumber}
-                    </p>
-                    <p className="font-serif-display uppercase text-lg font-medium mt-0.5 truncate">
-                      {featuredArtwork.title}
-                    </p>
-                    <p className="text-[11px] text-stone-200 truncate">
-                      {featuredArtwork.medium} · {featuredArtwork.dimensions.label}
-                    </p>
+            <div
+              className="lg:col-span-5"
+              onMouseEnter={() => setIsFeaturedPaused(true)}
+              onMouseLeave={() => setIsFeaturedPaused(false)}
+              onTouchStart={(e) => {
+                featuredTouchStartXRef.current = e.touches[0]?.clientX ?? null;
+                setIsFeaturedPaused(true);
+              }}
+              onTouchEnd={(e) => {
+                const startX = featuredTouchStartXRef.current;
+                const endX = e.changedTouches[0]?.clientX ?? null;
+                featuredTouchStartXRef.current = null;
+                setIsFeaturedPaused(false);
+                if (startX === null || endX === null || featuredSlides.length <= 1) return;
+                const delta = endX - startX;
+                if (delta > 40) {
+                  setFeaturedSlideIdx(
+                    (prev) => (prev - 1 + featuredSlides.length) % featuredSlides.length
+                  );
+                } else if (delta < -40) {
+                  setFeaturedSlideIdx((prev) => (prev + 1) % featuredSlides.length);
+                }
+              }}
+            >
+              <div className="relative w-full h-44 sm:h-48 lg:h-52 overflow-hidden shadow-md group bg-stone-900">
+                <button
+                  type="button"
+                  onClick={() => onSelectArtwork(featuredArtwork)}
+                  className="relative block w-full h-full text-left"
+                >
+                  <ArtworkImage
+                    key={featuredArtwork.id}
+                    src={featuredArtwork.images[0]}
+                    alt={featuredArtwork.title}
+                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                  />
+                  <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/70 via-black/25 to-transparent" />
+                  <div className="absolute bottom-0 left-0 right-0 px-4 pt-4 pb-5 text-white flex items-end justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[10px] uppercase tracking-widest text-stone-200">
+                        Featured · {featuredArtwork.accessionNumber}
+                      </p>
+                      <p className="font-serif-display uppercase text-lg font-medium mt-0.5 truncate">
+                        {featuredArtwork.title}
+                      </p>
+                      <p className="text-[11px] text-stone-200 truncate">
+                        {featuredArtwork.medium} · {featuredArtwork.dimensions.label}
+                      </p>
+                    </div>
+                    <span className="text-xs font-medium shrink-0 underline underline-offset-4">
+                      View &amp; Bid
+                    </span>
                   </div>
-                  <span className="text-xs font-medium shrink-0 underline underline-offset-4">
-                    View & Bid
-                  </span>
-                </div>
-              </button>
+                </button>
+
+                {featuredSlides.length > 1 && (
+                  <>
+                    <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between pointer-events-none">
+                      <span className="pointer-events-auto bg-black/55 backdrop-blur-sm border border-white/25 text-white px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider tabular-nums">
+                        {safeSlideIdx + 1} / {featuredSlides.length}
+                      </span>
+                      <div className="pointer-events-auto flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label="Previous featured artwork"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFeaturedSlideIdx(
+                              (prev) =>
+                                (prev - 1 + featuredSlides.length) % featuredSlides.length
+                            );
+                          }}
+                          className="w-7 h-7 flex items-center justify-center bg-black/55 hover:bg-black/80 text-white border border-white/30 transition-colors"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Next featured artwork"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFeaturedSlideIdx((prev) => (prev + 1) % featuredSlides.length);
+                          }}
+                          className="w-7 h-7 flex items-center justify-center bg-black/55 hover:bg-black/80 text-white border border-white/30 transition-colors"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="absolute bottom-2 left-4 right-4 flex items-center gap-1.5 pointer-events-none">
+                      {featuredSlides.map((slide, idx) => (
+                        <button
+                          key={slide.id}
+                          type="button"
+                          aria-label={`Show featured slide ${idx + 1}: ${slide.title}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFeaturedSlideIdx(idx);
+                          }}
+                          className={`pointer-events-auto h-0.5 transition-all ${
+                            idx === safeSlideIdx
+                              ? 'w-6 bg-white'
+                              : 'w-2.5 bg-white/40 hover:bg-white/75'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           )}
         </div>

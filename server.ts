@@ -1775,29 +1775,9 @@ function sanitizePreviewSettings(raw: unknown): ArtworkPreviewSettings | undefin
   return Object.keys(settings).length > 0 ? settings : undefined;
 }
 
-function syncEditorialFeaturedArtwork(
-  db: ReturnType<typeof loadDb>,
-  artwork: Artwork,
-  isNowFeatured: boolean
-) {
-  if (isNowFeatured) {
-    if (db.editorial.featuredArtworkId !== artwork.id) {
-      db.editorial.featuredBannerImage = '';
-    }
-    db.editorial.featuredArtworkId = artwork.id;
-    return;
-  }
-  if (db.editorial.featuredArtworkId === artwork.id) {
-    const fallback = db.artworks.find(
-      (a) =>
-        a.id !== artwork.id &&
-        a.featured &&
-        a.status !== 'draft' &&
-        a.status !== 'archived'
-    );
-    db.editorial.featuredArtworkId = fallback?.id || '';
-    db.editorial.featuredBannerImage = '';
-  }
+function clearLegacyHeroFeaturedOverride(db: ReturnType<typeof loadDb>) {
+  db.editorial.featuredArtworkId = '';
+  db.editorial.featuredBannerImage = '';
 }
 
 app.post('/api/admin/artworks', requireAdmin('catalog'), async (req: AuthenticatedRequest, res) => {
@@ -1888,7 +1868,7 @@ app.post('/api/admin/artworks', requireAdmin('catalog'), async (req: Authenticat
 
   db.artworks.unshift(newArtwork);
   if (newArtwork.featured) {
-    syncEditorialFeaturedArtwork(db, newArtwork, true);
+    clearLegacyHeroFeaturedOverride(db);
   }
   addAuditLog(db, {
     actorId: req.user!.id,
@@ -1963,7 +1943,7 @@ app.put('/api/admin/artworks/:id', requireAdmin('catalog'), async (req: Authenti
     const prevFeatured = artwork.featured;
     artwork.featured = nextFeatured;
     if (nextFeatured !== prevFeatured) {
-      syncEditorialFeaturedArtwork(db, artwork, nextFeatured);
+      clearLegacyHeroFeaturedOverride(db);
     }
   }
   if (body.weightKg !== undefined) artwork.weightKg = Math.max(0.1, Number(body.weightKg) || 1);
@@ -2061,14 +2041,10 @@ app.patch(
       res.status(404).json({ error: 'Artwork not found.' });
       return;
     }
-    const setHeroOnly = Boolean(req.body?.setHero);
-    artwork.featured = setHeroOnly
-      ? true
-      : typeof req.body?.featured === 'boolean'
-        ? req.body.featured
-        : !artwork.featured;
+    artwork.featured =
+      typeof req.body?.featured === 'boolean' ? req.body.featured : !artwork.featured;
     artwork.updatedAt = new Date().toISOString();
-    syncEditorialFeaturedArtwork(db, artwork, artwork.featured);
+    clearLegacyHeroFeaturedOverride(db);
 
     addAuditLog(db, {
       actorId: req.user!.id,
@@ -2096,7 +2072,9 @@ app.delete(
       return;
     }
     const removed = db.artworks[idx];
-    syncEditorialFeaturedArtwork(db, removed, false);
+    if (db.editorial.featuredArtworkId === removed.id) {
+      clearLegacyHeroFeaturedOverride(db);
+    }
 
     // Cancel any active/scheduled/paused auction linked to this artwork and refund held deposits
     let auctionMutated = false;

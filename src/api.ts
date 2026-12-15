@@ -341,12 +341,12 @@ export const api = {
       tokenMode: 'admin',
     }),
 
-  adminToggleArtworkFeatured: (id: string, featured?: boolean, setHero?: boolean) =>
+  adminToggleArtworkFeatured: (id: string, featured?: boolean) =>
     apiRequest<{ artwork: Artwork; editorial?: EditorialContent }>(
       `/api/admin/artworks/${id}/featured`,
       {
         method: 'PATCH',
-        body: JSON.stringify({ featured, setHero }),
+        body: JSON.stringify({ featured }),
         tokenMode: 'admin',
       }
     ),
