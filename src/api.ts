@@ -7,12 +7,15 @@ import type {
   EditorialContent,
   GalleryCategory,
   Order,
+  PaymentCapabilities,
   PublicCollectorEntry,
+  ReadinessReport,
   ResolvedPreviewMode,
   RoomWallPreset,
   ShippingMethod,
   ShippingQuote,
   StaffAccount,
+  SupportedCurrency,
   SystemSettings,
   UserNotification,
 } from '../shared/types';
@@ -28,6 +31,7 @@ export interface BootstrapResponse {
   collectors: PublicCollectorEntry[];
   editorial: EditorialContent;
   settings: SystemSettings;
+  paymentCapabilities?: PaymentCapabilities;
   serverTime: number;
 }
 
@@ -47,6 +51,7 @@ export interface AdminOverviewResponse {
   settings: SystemSettings;
   auditLogs: AuditLog[];
   staffAccounts: StaffAccount[];
+  readiness?: ReadinessReport;
   serverTime: number;
 }
 
@@ -229,6 +234,7 @@ export const api = {
     buyerEmail: string;
     buyerPhone: string;
     paymentMethod: string;
+    currency?: SupportedCurrency;
     shipping: {
       method: ShippingMethod;
       destinationCity: string;
@@ -239,19 +245,23 @@ export const api = {
       pickupSlot?: string;
     };
   }) =>
-    apiRequest<{ orders: Order[]; shippingQuote: ShippingQuote; grandTotal: number }>(
-      '/api/orders/cart',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    ),
+    apiRequest<{
+      orders: Order[];
+      shippingQuote: ShippingQuote;
+      grandTotal: number;
+      gateway?: 'stripe' | 'midtrans' | 'manual_wire' | 'simulation';
+      paymentRedirectUrl?: string;
+    }>('/api/orders/cart', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   payOrder: (
     orderId: string,
     payload: {
       paymentMethod?: string;
       buyerPhone?: string;
+      currency?: SupportedCurrency;
       shipping?: {
         method: ShippingMethod;
         destinationCity: string;
@@ -263,10 +273,17 @@ export const api = {
       };
     }
   ) =>
-    apiRequest<{ order: Order }>(`/api/orders/${orderId}/pay`, {
+    apiRequest<{
+      order: Order;
+      gateway?: 'stripe' | 'midtrans' | 'manual_wire' | 'simulation';
+      paymentRedirectUrl?: string;
+    }>(`/api/orders/${orderId}/pay`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  getOrderStatus: (orderId: string) =>
+    apiRequest<{ order: Order }>(`/api/orders/${encodeURIComponent(orderId)}/status`),
 
   // --- Admin CMS APIs ---
   adminOverview: () =>
@@ -417,6 +434,13 @@ export const api = {
     apiRequest<{ settings: SystemSettings }>('/api/admin/settings', {
       method: 'PUT',
       body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminSendTestEmail: (email?: string) =>
+    apiRequest<{ ok: boolean; to: string; messageId?: string }>('/api/admin/test-email', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
       tokenMode: 'admin',
     }),
 

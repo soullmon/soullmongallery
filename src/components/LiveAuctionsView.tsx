@@ -1,7 +1,8 @@
 import React from 'react';
 import { Clock, Gavel, ShieldCheck, ArrowUpRight } from 'lucide-react';
 import type { PublicAuction } from '../api';
-import { AUCTION_STATUS_LABEL, formatCountdown, formatDateTime, formatIdr } from '../assets';
+import { AUCTION_STATUS_LABEL, formatCountdown, formatDateTime } from '../assets';
+import { useCurrency } from '../currency';
 import type { Artwork, EditorialContent } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
 
@@ -22,6 +23,7 @@ export const LiveAuctionsView: React.FC<LiveAuctionsViewProps> = ({
   nowTickMs,
   onSelectArtwork,
 }) => {
+  const { formatPrice } = useCurrency();
   const artworkMap = new Map(artworks.map((a) => [a.id, a]));
   const liveAndScheduled = auctions.filter(
     (a) => a.status === 'active' || a.status === 'scheduled' || a.status === 'paused'
@@ -107,13 +109,13 @@ export const LiveAuctionsView: React.FC<LiveAuctionsViewProps> = ({
                         {auc.bidCount > 0 ? 'Highest Bid' : 'Opening Bid'}
                       </span>
                       <span className="font-sans tabular-nums text-sm sm:text-lg font-bold text-stone-900 block truncate">
-                        {formatIdr(auc.bidCount > 0 ? auc.currentBid : auc.openingBid)}
+                        {formatPrice(auc.bidCount > 0 ? auc.currentBid : auc.openingBid)}
                       </span>
                     </div>
                     <div className="text-right min-w-0">
                       <span className="text-stone-500 block truncate">Bid Increment</span>
                       <span className="font-sans tabular-nums font-medium text-stone-900 block truncate">
-                        {formatIdr(auc.bidIncrement)}
+                        {formatPrice(auc.bidIncrement)}
                       </span>
                     </div>
                   </div>
@@ -123,7 +125,7 @@ export const LiveAuctionsView: React.FC<LiveAuctionsViewProps> = ({
                       <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-stone-500 shrink-0" />
                       <span className="truncate">
                         {auc.requireDeposit
-                          ? `Deposit ${formatIdr(auc.depositAmount)}`
+                          ? `Deposit ${formatPrice(auc.depositAmount)}`
                           : 'No Deposit Required'}
                       </span>
                     </span>
@@ -166,7 +168,7 @@ export const LiveAuctionsView: React.FC<LiveAuctionsViewProps> = ({
                       {auc.highestBidderAlias || '—'}
                     </td>
                     <td className="py-3 px-4 text-right font-sans tabular-nums font-semibold text-stone-900">
-                      {formatIdr(auc.currentBid)}
+                      {formatPrice(auc.currentBid)}
                     </td>
                     <td className="py-3 px-4 text-right text-stone-500">
                       {formatDateTime(auc.endTime)}

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Bell, Award, PackageCheck, ShieldCheck, Printer, CheckCircle2 } from 'lucide-react';
 import { api } from '../api';
-import { formatDateTime, formatIdr } from '../assets';
+import { formatDateTime } from '../assets';
+import { useCurrency } from '../currency';
 import type {
   Artwork,
   AuthSessionUser,
@@ -37,6 +38,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
   onMarkNotificationsRead,
   onSettleAuctionOrder,
 }) => {
+  const { formatPrice } = useCurrency();
   const [certQuery, setCertQuery] = useState('COA-SG-2023-001');
   const [certResult, setCertResult] = useState<Awaited<ReturnType<typeof api.verifyCoa>> | null>(null);
   const [certError, setCertError] = useState('');
@@ -156,7 +158,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                       </div>
                       <div className="text-right">
                         <p className="font-sans tabular-nums font-semibold text-stone-900">
-                          {formatIdr(dep.amount)}
+                          {formatPrice(dep.amount)}
                         </p>
                         <p className="uppercase text-[11px] font-medium text-stone-600 mt-0.5">
                           {dep.status}
@@ -198,7 +200,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                           </div>
                           <div className="text-right">
                             <p className="font-sans tabular-nums text-lg font-semibold text-stone-900">
-                              {formatIdr(order.totalAmount)}
+                              {formatPrice(order.totalAmount)}
                             </p>
                             <p className="text-xs font-medium text-[#1E3A8A]">
                               Payment: {order.paymentStatus} · Status: {order.fulfillmentStatus}

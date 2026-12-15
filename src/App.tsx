@@ -6,13 +6,16 @@ import {
   type BootstrapResponse,
   type PublicAuction,
 } from './api';
-import type {
+import {
   Artwork,
   AuthSessionUser,
   DepositRecord,
   Order,
+  SupportedCurrency,
   UserNotification,
 } from '../shared/types';
+import { SUPPORTED_CURRENCIES } from './assets';
+import { CurrencyProvider, useCurrency } from './currency';
 import { CatalogView } from './components/CatalogView';
 import { LiveAuctionsView } from './components/LiveAuctionsView';
 import { StudioView } from './components/StudioView';
@@ -23,6 +26,26 @@ import { ArtworkDetailModal } from './components/ArtworkDetailModal';
 import { CheckoutModal } from './components/CheckoutModal';
 import { BuyerAuthModal } from './components/BuyerAuthModal';
 import { CartDrawerModal } from './components/CartDrawerModal';
+
+const CurrencySwitcher: React.FC<{ fullWidth?: boolean }> = ({ fullWidth = false }) => {
+  const { currency, setCurrency } = useCurrency();
+  return (
+    <select
+      aria-label="Display currency"
+      value={currency}
+      onChange={(e) => setCurrency(e.target.value as SupportedCurrency)}
+      className={`bg-black text-white border border-white/25 px-2.5 py-2 text-xs font-medium hover:bg-white/10 transition-colors cursor-pointer focus:outline-none ${
+        fullWidth ? 'w-full text-center' : 'shrink-0'
+      }`}
+    >
+      {SUPPORTED_CURRENCIES.map((cur) => (
+        <option key={cur.code} value={cur.code} className="bg-black text-white">
+          {cur.label}
+        </option>
+      ))}
+    </select>
+  );
+};
 
 type ActiveRoute = 'catalog' | 'auctions' | 'archive' | 'collectors' | 'portal' | 'cms';
 
@@ -84,6 +107,20 @@ export const App: React.FC = () => {
     open: false,
     mode: 'direct',
     artwork: null,
+  });
+
+  const [paymentReturnBanner, setPaymentReturnBanner] = useState<{
+    status: 'success' | 'cancelled';
+    ref: string;
+  } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get('payment');
+    const ref = params.get('ref') || '';
+    if (status === 'success' || status === 'cancelled') {
+      return { status, ref };
+    }
+    return null;
   });
 
   const fetchBootstrap = useCallback(async () => {
@@ -329,7 +366,8 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#1C1917]">
+    <CurrencyProvider settings={bootstrap?.settings}>
+      <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#1C1917]">
       {/* Top Bar Contract: 3 zones separated by gap-8, single-line controls */}
       <header className="no-print sticky top-0 z-30 bg-black text-white border-b border-white/10">
         <div className="max-w-[1380px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
@@ -391,8 +429,9 @@ export const App: React.FC = () => {
             </button>
           </nav>
 
-          {/* Zone 3: Cart & Sign In */}
-          <div className="flex items-center gap-3 shrink-0">
+          {/* Zone 3: Currency, Cart & Sign In */}
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <CurrencySwitcher />
             <button
               type="button"
               onClick={() => {
@@ -470,6 +509,7 @@ export const App: React.FC = () => {
               </button>
             ))}
             <div className="pt-2 border-t border-white/10 space-y-2">
+              <CurrencySwitcher fullWidth />
               <button
                 type="button"
                 onClick={() => {
@@ -527,6 +567,47 @@ export const App: React.FC = () => {
 
       {/* Main Content */}
       <main className="flex-1">
+        {paymentReturnBanner && (
+          <div
+            className={`no-print border-b px-6 py-3 text-xs flex flex-wrap items-center justify-between gap-3 ${
+              paymentReturnBanner.status === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            <span>
+              {paymentReturnBanner.status === 'success'
+                ? `Payment submitted${
+                    paymentReturnBanner.ref ? ` (Ref: ${paymentReturnBanner.ref})` : ''
+                  }. Your order status and Certificate of Authenticity update automatically once confirmed.`
+                : `Payment was cancelled${
+                    paymentReturnBanner.ref ? ` (Ref: ${paymentReturnBanner.ref})` : ''
+                  }. You can resume payment anytime from Orders & COA.`}
+            </span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('portal')}
+                className="font-semibold underline underline-offset-2"
+              >
+                Open Orders & COA
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentReturnBanner(null);
+                  const url = new URL(window.location.href);
+                  url.searchParams.delete('payment');
+                  url.searchParams.delete('ref');
+                  window.history.replaceState({}, '', url.toString());
+                }}
+                className="text-stone-600 hover:text-stone-900"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
         {loading ? (
           <div className="max-w-[1280px] mx-auto px-6 py-24 text-center text-sm text-stone-500">
             Loading gallery collection and auction sessions...
@@ -750,6 +831,7 @@ export const App: React.FC = () => {
           buyNowPrice={checkoutState.buyNowPrice}
           existingOrder={checkoutState.existingOrder}
           settings={bootstrap.settings}
+          paymentCapabilities={bootstrap.paymentCapabilities}
           user={buyerUser}
           onRequireAuth={() => {
             setAuthPromptNotice('Sign in or create a collector account to complete your purchase.');
@@ -789,7 +871,8 @@ export const App: React.FC = () => {
           }
         }}
       />
-    </div>
+      </div>
+    </CurrencyProvider>
   );
 };
 

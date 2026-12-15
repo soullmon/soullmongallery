@@ -33,6 +33,19 @@ import {
   settleAuctionAtomic,
   startAuctionScheduler,
 } from './server/auctionEngine';
+import {
+  createMidtransSnapTransaction,
+  createStripeCheckoutSession,
+  getPaymentCapabilities,
+  resolvePublicAppUrl,
+  verifyMidtransSignature,
+  verifyStripeWebhookSignature,
+} from './server/payments';
+import {
+  sendOrderConfirmationEmail,
+  sendShippingTrackingEmail,
+  sendTestEmail,
+} from './server/mailer';
 import type {
   AdminPermission,
   Artwork,
@@ -48,6 +61,7 @@ import type {
   RoomWallPreset,
   ShippingMethod,
   ShippingQuote,
+  SupportedCurrency,
 } from './shared/types';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -82,7 +96,14 @@ if (fs.existsSync(envFilePath)) {
 
 const app = express();
 app.set('trust proxy', true);
-app.use(express.json({ limit: '15mb' }));
+app.use(
+  express.json({
+    limit: '15mb',
+    verify: (req, _res, buf) => {
+      (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+    },
+  })
+);
 
 app.get('/api/health', (_req, res) => {
   const storage = getStorageStatus();
@@ -222,6 +243,7 @@ app.get('/api/bootstrap', (req, res) => {
     collectors,
     editorial: db.editorial,
     settings: db.settings,
+    paymentCapabilities: getPaymentCapabilities(),
     serverTime: Date.now(),
   });
 });
@@ -903,6 +925,21 @@ app.post(
         const createdOrders: Order[] = [];
         const nowIso = new Date().toISOString();
 
+        const caps = getPaymentCapabilities();
+        const isStripe = paymentMethod === 'stripe_card' && caps.stripeConfigured;
+        const isMidtrans =
+          ['va_bca', 'qris', 'cc_escrow'].includes(paymentMethod) && caps.midtransConfigured;
+        const isWireTransfer = paymentMethod === 'wire_transfer';
+        const isLiveGateway = isStripe || isMidtrans;
+        const initialPaymentStatus: Order['paymentStatus'] =
+          isLiveGateway || isWireTransfer ? 'pending' : 'paid';
+        const initialFulfillmentStatus: Order['fulfillmentStatus'] =
+          isLiveGateway || isWireTransfer
+            ? 'awaiting_payment'
+            : shippingMethod === 'self_pickup'
+              ? 'ready_for_pickup'
+              : 'crating';
+
         for (let idx = 0; idx < artworks.length; idx++) {
           const artwork = artworks[idx];
           const itemQuote = calculateShippingQuote(artwork, db.settings, {
@@ -945,9 +982,8 @@ app.post(
               pickupSlot: sanitizeText(shipping.pickupSlot, 40),
             },
             totalAmount: artwork.priceIdr + itemQuote.totalShippingCost,
-            paymentStatus: 'paid',
-            fulfillmentStatus:
-              shippingMethod === 'self_pickup' ? 'ready_for_pickup' : 'crating',
+            paymentStatus: initialPaymentStatus,
+            fulfillmentStatus: initialFulfillmentStatus,
             paymentMethod,
             paymentGatewayRef,
             createdAt: nowIso,
@@ -956,21 +992,81 @@ app.post(
 
           db.orders.unshift(newOrder);
           createdOrders.push(newOrder);
-          artwork.status = 'sold';
-          artwork.updatedAt = nowIso;
+          if (initialPaymentStatus === 'paid') {
+            artwork.status = 'sold';
+            artwork.updatedAt = nowIso;
+          }
         }
 
         const grandTotal = createdOrders.reduce((sum, o) => sum + o.totalAmount, 0);
+        const appUrl = resolvePublicAppUrl(req.headers.origin as string | undefined);
+        const rawCurrency = sanitizeText(req.body?.currency, 10).toUpperCase();
+        const checkoutCurrency: SupportedCurrency =
+          rawCurrency === 'IDR' ||
+          rawCurrency === 'SGD' ||
+          rawCurrency === 'EUR' ||
+          rawCurrency === 'GBP'
+            ? rawCurrency
+            : db.settings.defaultCurrency || 'USD';
+
+        let paymentRedirectUrl: string | undefined;
+        let gateway: 'stripe' | 'midtrans' | 'manual_wire' | 'simulation' = 'simulation';
+
+        if (isStripe) {
+          try {
+            const session = await createStripeCheckoutSession({
+              orders: createdOrders,
+              currency: checkoutCurrency,
+              settings: db.settings,
+              appUrl,
+              paymentGatewayRef,
+              customerEmail: buyerEmail,
+            });
+            paymentRedirectUrl = session.url;
+            gateway = 'stripe';
+          } catch (gwErr) {
+            const createdSet = new Set(createdOrders.map((o) => o.id));
+            db.orders = db.orders.filter((o) => !createdSet.has(o.id));
+            throw gwErr;
+          }
+        } else if (isMidtrans) {
+          try {
+            const snap = await createMidtransSnapTransaction({
+              orders: createdOrders,
+              appUrl,
+              paymentGatewayRef,
+              customerName: buyerName,
+              customerEmail: buyerEmail,
+              customerPhone: buyerPhone,
+            });
+            paymentRedirectUrl = snap.redirectUrl;
+            gateway = 'midtrans';
+          } catch (gwErr) {
+            const createdSet = new Set(createdOrders.map((o) => o.id));
+            db.orders = db.orders.filter((o) => !createdSet.has(o.id));
+            throw gwErr;
+          }
+        } else if (isWireTransfer) {
+          gateway = 'manual_wire';
+        }
 
         createNotification(
           db,
           {
             userId: user.id,
             type: 'order',
-            title: `Cart Acquisition Confirmed (${createdOrders.length} ${
-              createdOrders.length === 1 ? 'work' : 'works'
-            })`,
-            message: `Payment confirmed for ${createdOrders.map((o) => o.artworkTitle).join(', ')}. Reference: ${paymentGatewayRef}.`,
+            title:
+              initialPaymentStatus === 'paid'
+                ? `Cart Acquisition Confirmed (${createdOrders.length} ${
+                    createdOrders.length === 1 ? 'work' : 'works'
+                  })`
+                : `Order Registered — Awaiting Payment (${createdOrders.length} ${
+                    createdOrders.length === 1 ? 'work' : 'works'
+                  })`,
+            message:
+              initialPaymentStatus === 'paid'
+                ? `Payment confirmed for ${createdOrders.map((o) => o.artworkTitle).join(', ')}. Reference: ${paymentGatewayRef}.`
+                : `Order ${createdOrders.map((o) => o.orderCode).join(', ')} created. Complete payment (${paymentGatewayRef}).`,
             artworkId: artworks[0].id,
             orderId: createdOrders[0].id,
           },
@@ -981,15 +1077,23 @@ app.post(
           actorId: user.id,
           actorName: buyerName,
           actorRole: 'buyer',
-          action: 'CART_CHECKOUT_PAID',
+          action:
+            initialPaymentStatus === 'paid' ? 'CART_CHECKOUT_PAID' : 'CART_CHECKOUT_CREATED',
           targetType: 'order',
           targetId: createdOrders.map((o) => o.id).join(','),
-          details: `Cart checkout completed for ${createdOrders.length} artwork(s) totaling IDR ${grandTotal.toLocaleString('en-US')} (${paymentGatewayRef}).`,
+          details: `Cart checkout (${gateway}) for ${createdOrders.length} artwork(s) totaling IDR ${grandTotal.toLocaleString('en-US')} (${paymentGatewayRef}).`,
         });
 
         await saveDb();
+        void sendOrderConfirmationEmail(createdOrders, db.settings).catch(() => undefined);
         broadcastSse('artwork:updated', { cartOrderRefs: createdOrders.map((o) => o.id) });
-        return { orders: createdOrders, shippingQuote: combinedQuote, grandTotal };
+        return {
+          orders: createdOrders,
+          shippingQuote: combinedQuote,
+          grandTotal,
+          gateway,
+          paymentRedirectUrl,
+        };
       });
 
       res.json(result);
@@ -1062,6 +1166,73 @@ app.post(
       order.buyerPhone = sanitizeText(req.body.buyerPhone, 40);
     }
 
+    const caps = getPaymentCapabilities();
+    const isStripe = order.paymentMethod === 'stripe_card' && caps.stripeConfigured;
+    const isMidtrans =
+      ['va_bca', 'qris', 'cc_escrow'].includes(order.paymentMethod) && caps.midtransConfigured;
+    const isWireTransfer = order.paymentMethod === 'wire_transfer';
+    const appUrl = resolvePublicAppUrl(req.headers.origin as string | undefined);
+    const rawCurrency = sanitizeText(req.body?.currency, 10).toUpperCase();
+    const checkoutCurrency: SupportedCurrency =
+      rawCurrency === 'IDR' ||
+      rawCurrency === 'SGD' ||
+      rawCurrency === 'EUR' ||
+      rawCurrency === 'GBP'
+        ? rawCurrency
+        : db.settings.defaultCurrency || 'USD';
+
+    if (isStripe || isMidtrans) {
+      order.paymentStatus = 'pending';
+      order.fulfillmentStatus = 'awaiting_payment';
+      order.updatedAt = new Date().toISOString();
+      try {
+        let paymentRedirectUrl = '';
+        if (isStripe) {
+          const session = await createStripeCheckoutSession({
+            orders: [order],
+            currency: checkoutCurrency,
+            settings: db.settings,
+            appUrl,
+            paymentGatewayRef: order.paymentGatewayRef,
+            customerEmail: order.buyerEmail,
+          });
+          paymentRedirectUrl = session.url;
+        } else {
+          const snap = await createMidtransSnapTransaction({
+            orders: [order],
+            appUrl,
+            paymentGatewayRef: order.paymentGatewayRef,
+            customerName: order.buyerName,
+            customerEmail: order.buyerEmail,
+            customerPhone: order.buyerPhone,
+          });
+          paymentRedirectUrl = snap.redirectUrl;
+        }
+        await saveDb();
+        void sendOrderConfirmationEmail([order], db.settings).catch(() => undefined);
+        res.json({
+          order,
+          gateway: isStripe ? 'stripe' : 'midtrans',
+          paymentRedirectUrl,
+        });
+        return;
+      } catch (gwErr) {
+        const msg = gwErr instanceof Error ? gwErr.message : 'Payment gateway error.';
+        res.status(400).json({ error: msg });
+        return;
+      }
+    }
+
+    if (isWireTransfer) {
+      order.paymentStatus = 'pending';
+      order.fulfillmentStatus = 'awaiting_payment';
+      order.updatedAt = new Date().toISOString();
+      await saveDb();
+      void sendOrderConfirmationEmail([order], db.settings).catch(() => undefined);
+      res.json({ order, gateway: 'manual_wire' });
+      return;
+    }
+
     order.paymentStatus = 'paid';
     order.fulfillmentStatus =
       order.shippingMethod === 'self_pickup' ? 'ready_for_pickup' : 'crating';
@@ -1093,20 +1264,148 @@ app.post(
     });
 
     await saveDb();
+    void sendOrderConfirmationEmail([order], db.settings).catch(() => undefined);
     broadcastSse('artwork:updated', { orderId: order.id });
-    res.json({ order });
+    res.json({ order, gateway: 'simulation' });
   }
 );
+
+app.get('/api/orders/:id/status', requireAuth, (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const order = db.orders.find((o) => o.id === req.params.id);
+  if (!order) {
+    res.status(404).json({ error: 'Order not found.' });
+    return;
+  }
+  if (order.buyerId !== req.user!.id && req.user!.role === 'buyer') {
+    res.status(403).json({ error: 'You do not have access to this order.' });
+    return;
+  }
+  res.json({ order });
+});
+
+async function settleGatewayPaidOrders(
+  paymentRef: string,
+  providerLabel: string
+): Promise<boolean> {
+  const db = loadDb();
+  const matchingOrders = db.orders.filter((o) => o.paymentGatewayRef === paymentRef);
+  if (matchingOrders.length === 0) return false;
+
+  const nowIso = new Date().toISOString();
+  for (const order of matchingOrders) {
+    order.paymentStatus = 'paid';
+    order.fulfillmentStatus =
+      order.shippingMethod === 'self_pickup' ? 'ready_for_pickup' : 'crating';
+    order.updatedAt = nowIso;
+
+    const art = db.artworks.find((a) => a.id === order.artworkId);
+    if (art && art.status !== 'sold') {
+      art.status = 'sold';
+      art.updatedAt = nowIso;
+    }
+
+    createNotification(
+      db,
+      {
+        userId: order.buyerId,
+        type: 'order',
+        title: `Payment Verified (${order.orderCode})`,
+        message: `Your payment via ${providerLabel} (${paymentRef}) is confirmed.`,
+        artworkId: order.artworkId,
+        orderId: order.id,
+      },
+      broadcastSse
+    );
+  }
+
+  addAuditLog(db, {
+    actorId: 'webhook',
+    actorName: providerLabel,
+    actorRole: 'system',
+    action: 'WEBHOOK_PAYMENT_PAID',
+    targetType: 'order',
+    targetId: matchingOrders.map((o) => o.id).join(','),
+    details: `${providerLabel} confirmed payment for reference ${paymentRef}.`,
+  });
+
+  await saveDb();
+  void sendOrderConfirmationEmail(matchingOrders, db.settings).catch(() => undefined);
+  broadcastSse('artwork:updated', { paymentRef });
+  return true;
+}
+
+// Stripe Webhook (HMAC-SHA256 verified)
+app.post('/api/webhooks/stripe', async (req, res) => {
+  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+  if (!webhookSecret) {
+    res.status(503).json({ error: 'Stripe webhook secret is not configured.' });
+    return;
+  }
+  const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody;
+  const sigHeader = req.headers['stripe-signature'] as string | undefined;
+  if (!rawBody || !verifyStripeWebhookSignature(rawBody, sigHeader, webhookSecret)) {
+    res.status(401).json({ error: 'Invalid Stripe webhook signature.' });
+    return;
+  }
+
+  const event = req.body as {
+    type?: string;
+    data?: { object?: { metadata?: { paymentGatewayRef?: string } } };
+  };
+  if (event.type === 'checkout.session.completed') {
+    const ref = sanitizeText(event.data?.object?.metadata?.paymentGatewayRef, 80);
+    if (ref) {
+      await settleGatewayPaidOrders(ref, 'Stripe');
+    }
+  }
+  res.json({ received: true });
+});
+
+// Midtrans Webhook (SHA512 verified)
+app.post('/api/webhooks/midtrans', async (req, res) => {
+  const serverKey = process.env.MIDTRANS_SERVER_KEY?.trim();
+  if (!serverKey) {
+    res.status(503).json({ error: 'Midtrans server key is not configured.' });
+    return;
+  }
+  const b = req.body || {};
+  const valid = verifyMidtransSignature({
+    orderId: String(b.order_id || ''),
+    statusCode: String(b.status_code || ''),
+    grossAmount: String(b.gross_amount || ''),
+    signatureKey: String(b.signature_key || ''),
+    serverKey,
+  });
+  if (!valid) {
+    res.status(401).json({ error: 'Invalid Midtrans webhook signature.' });
+    return;
+  }
+
+  const txStatus = String(b.transaction_status || '').toLowerCase();
+  const fraudStatus = String(b.fraud_status || 'accept').toLowerCase();
+  const ref = sanitizeText(b.order_id, 80);
+
+  if (
+    ref &&
+    (txStatus === 'settlement' || (txStatus === 'capture' && fraudStatus === 'accept'))
+  ) {
+    await settleGatewayPaidOrders(ref, 'Midtrans');
+  }
+  res.json({ received: true });
+});
 
 // Payment Gateway Webhook
 app.post('/api/webhooks/payment', async (req, res) => {
   const configuredSecret = process.env.PAYMENT_WEBHOOK_SECRET?.trim();
-  if (configuredSecret) {
-    const provided = req.headers['x-webhook-secret'];
-    if (provided !== configuredSecret) {
-      res.status(401).json({ error: 'Invalid webhook signature.' });
-      return;
-    }
+  if (!configuredSecret) {
+    res.status(503).json({ error: 'PAYMENT_WEBHOOK_SECRET is not configured on the server.' });
+    return;
+  }
+  const provided = req.headers['x-webhook-secret'];
+  if (provided !== configuredSecret) {
+    res.status(401).json({ error: 'Invalid webhook signature.' });
+    return;
   }
 
   const paymentRef = sanitizeText(req.body?.paymentRef, 80);
@@ -1116,27 +1415,31 @@ app.post('/api/webhooks/payment', async (req, res) => {
     return;
   }
 
-  const db = loadDb();
-  const order = db.orders.find((o) => o.paymentGatewayRef === paymentRef);
-  if (order) {
-    order.paymentStatus = status;
-    if (status === 'paid') {
-      order.fulfillmentStatus =
-        order.shippingMethod === 'self_pickup' ? 'ready_for_pickup' : 'crating';
+  if (status === 'paid') {
+    const matched = await settleGatewayPaidOrders(paymentRef, 'Payment Webhook');
+    if (matched) {
+      res.json({ ok: true, target: 'order', status });
+      return;
     }
-    order.updatedAt = new Date().toISOString();
-    addAuditLog(db, {
-      actorId: 'webhook',
-      actorName: 'Payment Gateway',
-      actorRole: 'system',
-      action: 'WEBHOOK_PAYMENT',
-      targetType: 'order',
-      targetId: order.id,
-      details: `Webhook status '${status}' for reference ${paymentRef}.`,
-    });
-    await saveDb();
-    res.json({ ok: true, target: 'order', status });
-    return;
+  } else {
+    const db = loadDb();
+    const order = db.orders.find((o) => o.paymentGatewayRef === paymentRef);
+    if (order) {
+      order.paymentStatus = 'failed';
+      order.updatedAt = new Date().toISOString();
+      addAuditLog(db, {
+        actorId: 'webhook',
+        actorName: 'Payment Gateway',
+        actorRole: 'system',
+        action: 'WEBHOOK_PAYMENT',
+        targetType: 'order',
+        targetId: order.id,
+        details: `Webhook status '${status}' for reference ${paymentRef}.`,
+      });
+      await saveDb();
+      res.json({ ok: true, target: 'order', status });
+      return;
+    }
   }
 
   res.status(404).json({ error: 'Payment reference not found.' });
@@ -1145,6 +1448,10 @@ app.post('/api/webhooks/payment', async (req, res) => {
 // --- CMS Admin Endpoints ---
 app.get('/api/admin/overview', requireAdmin(), (_req, res) => {
   const db = loadDb();
+  const storage = getStorageStatus();
+  const caps = getPaymentCapabilities();
+  const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim());
+  const hasOwnerAccount = db.accounts.some((a) => a.role === 'owner');
   res.json({
     artworks: db.artworks,
     auctions: db.auctions,
@@ -1156,6 +1463,16 @@ app.get('/api/admin/overview', requireAdmin(), (_req, res) => {
     staffAccounts: db.accounts
       .filter((a) => a.role === 'owner' || a.role === 'staff')
       .map(({ passwordHash: _pw, ...safe }) => safe),
+    readiness: {
+      storageMode: storage.mode,
+      storageDetail: storage.detail,
+      ownerConfigured: hasEnvPasscode || hasOwnerAccount,
+      stripeConfigured: caps.stripeConfigured,
+      midtransConfigured: caps.midtransConfigured,
+      smtpConfigured: caps.smtpConfigured,
+      webhookSecretConfigured: Boolean(process.env.PAYMENT_WEBHOOK_SECRET?.trim()),
+      appUrl: resolvePublicAppUrl(),
+    },
     serverTime: Date.now(),
   });
 });
@@ -2219,12 +2536,21 @@ app.patch('/api/admin/orders/:id', requireAdmin('orders'), async (req: Authentic
     return;
   }
 
+  const prevPaymentStatus = order.paymentStatus;
   if (req.body?.paymentStatus) order.paymentStatus = req.body.paymentStatus;
   if (req.body?.fulfillmentStatus) order.fulfillmentStatus = req.body.fulfillmentStatus;
   if (req.body?.trackingNumber !== undefined) {
     order.trackingNumber = sanitizeText(req.body.trackingNumber, 80);
   }
   order.updatedAt = new Date().toISOString();
+
+  if (order.paymentStatus === 'paid') {
+    const art = db.artworks.find((a) => a.id === order.artworkId);
+    if (art && art.status !== 'sold') {
+      art.status = 'sold';
+      art.updatedAt = order.updatedAt;
+    }
+  }
 
   createNotification(
     db,
@@ -2251,9 +2577,32 @@ app.patch('/api/admin/orders/:id', requireAdmin('orders'), async (req: Authentic
     details: `Updated ${order.orderCode}: payment=${order.paymentStatus}, fulfillment=${order.fulfillmentStatus}.`,
   });
   await saveDb();
+
+  if (prevPaymentStatus !== 'paid' && order.paymentStatus === 'paid') {
+    void sendOrderConfirmationEmail([order], db.settings).catch(() => undefined);
+  } else if (req.body?.trackingNumber !== undefined || req.body?.fulfillmentStatus) {
+    void sendShippingTrackingEmail(order, db.settings).catch(() => undefined);
+  }
+
   broadcastSse('artwork:updated', { orderId: order.id });
   res.json({ order });
 });
+
+app.post(
+  '/api/admin/test-email',
+  requireAdmin('settings'),
+  rateLimit({ windowMs: 60000, max: 5, keyPrefix: 'test_email' }),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const to = sanitizeText(req.body?.email, 120).toLowerCase() || req.user!.email;
+    const result = await sendTestEmail(to, db.settings);
+    if (!result.sent) {
+      res.status(400).json({ error: result.reason || 'Failed to send test email.' });
+      return;
+    }
+    res.json({ ok: true, to, messageId: result.messageId });
+  }
+);
 
 app.put('/api/admin/settings', requireAdmin('settings'), async (req: AuthenticatedRequest, res) => {
   const db = loadDb();
@@ -2277,6 +2626,28 @@ app.put('/api/admin/settings', requireAdmin('settings'), async (req: Authenticat
   if (typeof b.orderEmail === 'string' && b.orderEmail.trim()) {
     const cleanOrder = sanitizeText(b.orderEmail, 120).toLowerCase();
     if (cleanOrder.includes('@')) db.settings.orderEmail = cleanOrder;
+  }
+  const allowedCurrencies: SupportedCurrency[] = ['USD', 'IDR', 'SGD', 'EUR', 'GBP'];
+  if (typeof b.defaultCurrency === 'string' && allowedCurrencies.includes(b.defaultCurrency as SupportedCurrency)) {
+    db.settings.defaultCurrency = b.defaultCurrency as SupportedCurrency;
+  }
+  if (b.currencyRates && typeof b.currencyRates === 'object') {
+    const existingRates = db.settings.currencyRates || {
+      USD: 16000,
+      IDR: 1,
+      SGD: 11900,
+      EUR: 17400,
+      GBP: 20400,
+    };
+    const nextRates: Record<SupportedCurrency, number> = { ...existingRates, IDR: 1 };
+    for (const code of allowedCurrencies) {
+      if (code === 'IDR') continue;
+      const val = Number((b.currencyRates as Record<string, unknown>)[code]);
+      if (Number.isFinite(val) && val >= 100) {
+        nextRates[code] = Math.round(val);
+      }
+    }
+    db.settings.currencyRates = nextRates;
   }
   if (Array.isArray(b.paymentMethods)) {
     db.settings.paymentMethods = b.paymentMethods;

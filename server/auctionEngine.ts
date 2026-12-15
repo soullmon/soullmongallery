@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { loadDb, saveDb, withAuctionLock, type GalleryDatabase } from './store';
+import { sendAuctionWonEmail } from './mailer';
 import type {
   Artwork,
   AuctionSession,
@@ -473,6 +474,7 @@ export function settleAuctionAtomic(
         },
         broadcast
       );
+      void sendAuctionWonEmail(order, db.settings).catch(() => undefined);
 
       // Notify losing participants
       const participantIds = new Set(auction.bids.map((b) => b.bidderId));

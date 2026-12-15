@@ -22,13 +22,13 @@ import {
   AUCTION_STATUS_LABEL,
   formatCountdown,
   formatDateTime,
-  formatIdr,
   GALLERY_ASSETS,
   getCategoryLabel,
   getRoomWalls,
   resolveArtworkPreviewMode,
   resolveWallImageUrl,
 } from '../assets';
+import { useCurrency } from '../currency';
 import type {
   Artwork,
   AuthSessionUser,
@@ -89,6 +89,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
   onAddToCart,
   onOpenCart,
 }) => {
+  const { currency, formatPrice, toDisplayAmount, toIdrAmount } = useCurrency();
   const [viewMode, setViewMode] = useState<'gallery' | 'preview' | 'coa'>('gallery');
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [zoomActive, setZoomActive] = useState(false);
@@ -186,8 +187,15 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
       auction.bidCount === 0
         ? auction.openingBid
         : auction.currentBid + auction.bidIncrement;
-    setBidAmount(String(minNext));
-  }, [auction?.id, auction?.currentBid, auction?.bidCount, auction?.openingBid, auction?.bidIncrement]);
+    setBidAmount(String(toDisplayAmount(minNext)));
+  }, [
+    auction?.id,
+    auction?.currentBid,
+    auction?.bidCount,
+    auction?.openingBid,
+    auction?.bidIncrement,
+    toDisplayAmount,
+  ]);
 
   if (!artwork) return null;
 
@@ -300,7 +308,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
       onDepositConfirmed(res.deposit);
       setBidFeedback({
         type: 'ok',
-        text: `Bid bond deposit ${formatIdr(res.deposit.amount)} active (${res.deposit.paymentRef}).`,
+        text: `Bid bond deposit ${formatPrice(res.deposit.amount)} active (${res.deposit.paymentRef}).`,
       });
     } catch (err) {
       setBidFeedback({
@@ -322,8 +330,26 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
     setBidLoading(true);
     setBidFeedback(null);
     try {
-      const numericBid = Number(bidAmount);
-      const numericMax = autoBidEnabled && autoBidMax ? Number(autoBidMax) : undefined;
+      const resolveSubmittedIdr = (rawStr: string): number => {
+        const parsed = Number(rawStr);
+        if (currency === 'IDR') return Math.round(parsed);
+        // Snap cleanly if matching Min or step buttons in active display currency
+        for (let steps = 0; steps <= 20; steps++) {
+          const candidateIdr = minRequiredBid + steps * auction.bidIncrement;
+          if (Math.abs(parsed - toDisplayAmount(candidateIdr)) < 0.001) {
+            return candidateIdr;
+          }
+        }
+        const converted = toIdrAmount(parsed);
+        const step = Math.max(1, auction.bidIncrement);
+        const offset = Math.max(0, converted - auction.openingBid);
+        const snappedSteps = Math.ceil(offset / step);
+        return Math.max(minRequiredBid, auction.openingBid + snappedSteps * step);
+      };
+
+      const numericBid = resolveSubmittedIdr(bidAmount);
+      const numericMax =
+        autoBidEnabled && autoBidMax ? resolveSubmittedIdr(autoBidMax) : undefined;
       const res = await api.placeBid(auction.id, numericBid, numericMax);
       onAuctionUpdated(res.auction);
       setBidFeedback({ type: 'ok', text: res.message });
@@ -1174,7 +1200,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                       {auction.bidCount === 0 ? 'Opening Bid' : 'Highest Bid'}
                     </p>
                     <p className="font-sans tabular-nums text-xl font-semibold text-stone-900 mt-0.5">
-                      {formatIdr(auction.bidCount === 0 ? auction.openingBid : auction.currentBid)}
+                      {formatPrice(auction.bidCount === 0 ? auction.openingBid : auction.currentBid)}
                     </p>
                     <p className="text-[11px] text-stone-500 mt-0.5">
                       {auction.bidCount} bids
@@ -1185,7 +1211,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                     <p>
                       Increment:{' '}
                       <span className="font-sans tabular-nums font-medium text-stone-900">
-                        {formatIdr(auction.bidIncrement)}
+                        {formatPrice(auction.bidIncrement)}
                       </span>
                     </p>
                     <p>
@@ -1207,7 +1233,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                           <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
                           <span>
                             This auction requires a refundable bid bond deposit of{' '}
-                            <strong className="font-sans tabular-nums">{formatIdr(auction.depositAmount)}</strong>{' '}
+                            <strong className="font-sans tabular-nums">{formatPrice(auction.depositAmount)}</strong>{' '}
                             before placing a bid. Fully refunded if you do not win.
                           </span>
                         </div>
@@ -1219,7 +1245,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                         >
                           {depositLoading
                             ? 'Verifying Deposit...'
-                            : `Pay Bid Bond Deposit (${formatIdr(auction.depositAmount)})`}
+                            : `Pay Bid Bond Deposit (${formatPrice(auction.depositAmount)})`}
                         </button>
                       </div>
                     ) : (
@@ -1233,14 +1259,14 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
 
                         <div>
                           <label className="block text-[11px] font-medium text-stone-700 mb-1">
-                            Your Bid Amount (min. {formatIdr(minRequiredBid)})
+                            Your Bid Amount ({currency}, min. {formatPrice(minRequiredBid)})
                           </label>
                           <div className="flex gap-2">
                             <input
                               type="number"
                               required
-                              min={minRequiredBid}
-                              step={auction.bidIncrement}
+                              min={toDisplayAmount(minRequiredBid)}
+                              step={currency === 'IDR' ? auction.bidIncrement : 'any'}
                               value={bidAmount}
                               onChange={(e) => setBidAmount(e.target.value)}
                               className="flex-1 border border-stone-300 bg-white px-2.5 py-1.5 text-sm tabular-nums focus:outline-none focus:border-[#1E3A8A]"
@@ -1256,12 +1282,12 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
 
                           <div className="flex gap-1.5 mt-1.5">
                             {[0, 1, 2, 5].map((steps) => {
-                              const val = minRequiredBid + steps * auction.bidIncrement;
+                              const valIdr = minRequiredBid + steps * auction.bidIncrement;
                               return (
                                 <button
                                   type="button"
                                   key={steps}
-                                  onClick={() => setBidAmount(String(val))}
+                                  onClick={() => setBidAmount(String(toDisplayAmount(valIdr)))}
                                   className="px-2.5 py-1 border border-stone-300 bg-white text-[11px] tabular-nums text-stone-700 hover:border-[#1E3A8A]"
                                 >
                                   {steps === 0 ? 'Min' : `+${steps}×`}
@@ -1281,17 +1307,17 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                               className="accent-[#1E3A8A]"
                             />
                             <Sparkles className="w-3.5 h-3.5 text-[#9A3412]" />
-                            Enable Auto-Bid (Secret Max Ceiling)
+                            Enable Auto-Bid (Secret Max Ceiling, {currency})
                           </label>
                           {autoBidEnabled && (
                             <div className="mt-1.5">
                               <input
                                 type="number"
-                                min={Number(bidAmount) || minRequiredBid}
-                                step={auction.bidIncrement}
+                                min={Number(bidAmount) || toDisplayAmount(minRequiredBid)}
+                                step={currency === 'IDR' ? auction.bidIncrement : 'any'}
                                 value={autoBidMax}
                                 onChange={(e) => setAutoBidMax(e.target.value)}
-                                placeholder={`e.g. ${minRequiredBid + auction.bidIncrement * 4}`}
+                                placeholder={`e.g. ${toDisplayAmount(minRequiredBid + auction.bidIncrement * 4)}`}
                                 className="w-full border border-stone-300 bg-white px-2.5 py-1.5 text-xs tabular-nums"
                               />
                               <p className="text-[11px] text-stone-500 mt-1">
@@ -1301,7 +1327,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                           )}
                           {auction.myAutoBidMax && (
                             <p className="text-[11px] font-medium text-[#1E3A8A] mt-1 tabular-nums">
-                              Active Auto-Bid ceiling: {formatIdr(auction.myAutoBidMax)}
+                              Active Auto-Bid ceiling: {formatPrice(auction.myAutoBidMax)}
                             </p>
                           )}
                         </div>
@@ -1316,7 +1342,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                           onClick={() => onOpenBuyNowCheckout(artwork, auction)}
                           className="w-full border border-[#1C1917] bg-white text-stone-900 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#1C1917] hover:text-white transition-colors"
                         >
-                          Buy It Now — {formatIdr(auction.buyItNowPrice)}
+                          Buy It Now — {formatPrice(auction.buyItNowPrice)}
                         </button>
                       </div>
                     )}
@@ -1361,7 +1387,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                             </span>
                           </div>
                           <span className="font-sans tabular-nums font-semibold text-stone-900">
-                            {formatIdr(b.amount)}
+                            {formatPrice(b.amount)}
                           </span>
                         </div>
                       ))}
@@ -1381,7 +1407,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                     Direct Purchase Price
                   </span>
                   <span className="font-sans tabular-nums text-xl font-semibold text-stone-900">
-                    {formatIdr(artwork.priceIdr)}
+                    {formatPrice(artwork.priceIdr)}
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

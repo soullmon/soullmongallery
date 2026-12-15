@@ -3,6 +3,7 @@ import type {
   GalleryCategory,
   ResolvedPreviewMode,
   RoomWallPreset,
+  SupportedCurrency,
   SystemSettings,
 } from '../shared/types';
 import roomPreviewWallImg from './assets/images/room_preview_wall_1796894804345.jpg';
@@ -121,6 +122,70 @@ export function resolveArtworkPreviewMode(
 
   const map = settings?.categoryPreviewModes || {};
   return map[normalizedCat] || map[artwork.category] || 'room';
+}
+
+export const SUPPORTED_CURRENCIES: Array<{
+  code: SupportedCurrency;
+  label: string;
+  symbol: string;
+}> = [
+  { code: 'USD', label: 'USD ($)', symbol: '$' },
+  { code: 'IDR', label: 'IDR (Rp)', symbol: 'Rp' },
+  { code: 'SGD', label: 'SGD (S$)', symbol: 'S$' },
+  { code: 'EUR', label: 'EUR (€)', symbol: '€' },
+  { code: 'GBP', label: 'GBP (£)', symbol: '£' },
+];
+
+export const DEFAULT_CURRENCY_RATES: Record<SupportedCurrency, number> = {
+  USD: 16000,
+  IDR: 1,
+  SGD: 11900,
+  EUR: 17400,
+  GBP: 20400,
+};
+
+export function convertIdrToCurrency(
+  amountIdr: number,
+  currency: SupportedCurrency = 'USD',
+  rates: Partial<Record<SupportedCurrency, number>> = DEFAULT_CURRENCY_RATES
+): number {
+  if (currency === 'IDR') return Math.round(amountIdr || 0);
+  const rate = rates[currency] || DEFAULT_CURRENCY_RATES[currency] || 16000;
+  const raw = (amountIdr || 0) / rate;
+  return raw >= 10 ? Math.round(raw) : Math.round(raw * 100) / 100;
+}
+
+export function convertCurrencyToIdr(
+  amount: number,
+  currency: SupportedCurrency = 'USD',
+  rates: Partial<Record<SupportedCurrency, number>> = DEFAULT_CURRENCY_RATES
+): number {
+  if (currency === 'IDR') return Math.round(amount || 0);
+  const rate = rates[currency] || DEFAULT_CURRENCY_RATES[currency] || 16000;
+  return Math.round((amount || 0) * rate);
+}
+
+export function formatCurrencyFromIdr(
+  amountIdr: number,
+  currency: SupportedCurrency = 'USD',
+  rates: Partial<Record<SupportedCurrency, number>> = DEFAULT_CURRENCY_RATES
+): string {
+  const safeIdr = Number.isFinite(amountIdr) ? amountIdr : 0;
+  if (currency === 'IDR') {
+    return `Rp ${Math.round(safeIdr).toLocaleString('id-ID')}`;
+  }
+  const rate = rates[currency] || DEFAULT_CURRENCY_RATES[currency] || 16000;
+  const converted = safeIdr / rate;
+  const decimals = converted > 0 && converted < 10 ? 2 : 0;
+  const formatted = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(decimals === 0 ? Math.round(converted) : converted);
+
+  if (currency === 'SGD') return `S$${formatted}`;
+  if (currency === 'EUR') return `€${formatted}`;
+  if (currency === 'GBP') return `£${formatted}`;
+  return `$${formatted}`;
 }
 
 export function formatIdr(amount: number): string {

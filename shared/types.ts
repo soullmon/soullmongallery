@@ -232,6 +232,26 @@ export interface PaymentMethodConfig {
   instructions: string;
 }
 
+export type SupportedCurrency = 'USD' | 'IDR' | 'SGD' | 'EUR' | 'GBP';
+
+export interface PaymentCapabilities {
+  stripeConfigured: boolean;
+  midtransConfigured: boolean;
+  smtpConfigured: boolean;
+  liveGatewayAvailable: boolean;
+}
+
+export interface ReadinessReport {
+  storageMode: 'mysql' | 'postgres' | 'json';
+  storageDetail: string;
+  ownerConfigured: boolean;
+  stripeConfigured: boolean;
+  midtransConfigured: boolean;
+  smtpConfigured: boolean;
+  webhookSecretConfigured: boolean;
+  appUrl: string;
+}
+
 export interface SystemSettings {
   volumetricDivisor: number;
   ratePerKgIdr: number;
@@ -242,6 +262,8 @@ export interface SystemSettings {
   galleryDomain?: string;
   studioEmail?: string;
   orderEmail?: string;
+  defaultCurrency?: SupportedCurrency;
+  currencyRates?: Record<SupportedCurrency, number>;
   paymentMethods: PaymentMethodConfig[];
   categories: GalleryCategory[];
   categoryPreviewModes?: Record<string, ResolvedPreviewMode>;

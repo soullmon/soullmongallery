@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, ShoppingBag, Trash2, ArrowRight, ShieldCheck } from 'lucide-react';
-import { formatIdr, getCategoryLabel } from '../assets';
+import { getCategoryLabel } from '../assets';
+import { useCurrency } from '../currency';
 import type { Artwork, AuthSessionUser } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
 
@@ -25,6 +26,7 @@ export const CartDrawerModal: React.FC<CartDrawerModalProps> = ({
   onSelectArtwork,
   onProceedToCheckout,
 }) => {
+  const { formatPrice } = useCurrency();
   if (!open) return null;
 
   const subtotal = cartArtworks.reduce((sum, art) => sum + art.priceIdr, 0);
@@ -109,7 +111,7 @@ export const CartDrawerModal: React.FC<CartDrawerModalProps> = ({
                     </div>
                     <div className="flex items-center justify-between pt-2">
                       <span className="text-sm font-semibold text-stone-900 tabular-nums">
-                        {formatIdr(art.priceIdr)}
+                        {formatPrice(art.priceIdr)}
                       </span>
                       <button
                         type="button"
@@ -134,7 +136,7 @@ export const CartDrawerModal: React.FC<CartDrawerModalProps> = ({
                 Subtotal ({cartArtworks.length} {cartArtworks.length === 1 ? 'Work' : 'Works'})
               </span>
               <span className="text-xl font-semibold text-stone-900 tabular-nums">
-                {formatIdr(subtotal)}
+                {formatPrice(subtotal)}
               </span>
             </div>
 

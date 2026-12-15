@@ -369,12 +369,26 @@ function createSeedDatabase(): GalleryDatabase {
     galleryDomain: 'soullmongallery.com',
     studioEmail: 'studio@soullmongallery.com',
     orderEmail: 'order@soullmongallery.com',
+    defaultCurrency: 'USD',
+    currencyRates: {
+      USD: 16000,
+      IDR: 1,
+      SGD: 11900,
+      EUR: 17400,
+      GBP: 20400,
+    },
     paymentMethods: [
+      {
+        id: 'stripe_card',
+        label: 'Credit / Debit Card & Apple Pay (USD / Global)',
+        enabled: true,
+        instructions: 'International Visa, Mastercard, Amex & digital card payments via Stripe.',
+      },
       {
         id: 'va_bca',
         label: 'Bank Virtual Account (BCA / Mandiri)',
         enabled: true,
-        instructions: 'Instant automated verification via the gallery official payment gateway.',
+        instructions: 'Automated verification via Midtrans / gallery payment gateway.',
       },
       {
         id: 'qris',
@@ -679,6 +693,37 @@ function migrateIndonesianSeedToEnglish(db: GalleryDatabase): boolean {
       acc.email = 'we@soullmongallery.com';
       changed = true;
     }
+  }
+
+  // 11. Ensure defaultCurrency (USD) and currencyRates exist
+  if (!db.settings.defaultCurrency) {
+    db.settings.defaultCurrency = 'USD';
+    changed = true;
+  }
+  if (!db.settings.currencyRates || !db.settings.currencyRates.USD) {
+    db.settings.currencyRates = {
+      USD: 16000,
+      IDR: 1,
+      SGD: 11900,
+      EUR: 17400,
+      GBP: 20400,
+      ...(db.settings.currencyRates || {}),
+    };
+    changed = true;
+  }
+
+  // 12. Ensure stripe_card payment option exists for USD/global checkout
+  if (
+    Array.isArray(db.settings.paymentMethods) &&
+    !db.settings.paymentMethods.some((p) => p.id === 'stripe_card')
+  ) {
+    db.settings.paymentMethods.unshift({
+      id: 'stripe_card',
+      label: 'Credit / Debit Card & Apple Pay (USD / Global)',
+      enabled: true,
+      instructions: 'International Visa, Mastercard, Amex & digital card payments via Stripe.',
+    });
+    changed = true;
   }
 
   return changed;

@@ -18,19 +18,25 @@ import {
   Frame,
   Pencil,
   FileText as FileDocIcon,
+  CheckCircle2,
+  AlertTriangle,
+  Mail,
+  Send,
 } from 'lucide-react';
 import { api, setAdminToken, type AdminOverviewResponse } from '../api';
 import {
   ARTWORK_STATUS_LABEL,
   AUCTION_STATUS_LABEL,
+  DEFAULT_CURRENCY_RATES,
   formatDateTime,
-  formatIdr,
   getCategoryLabel,
   getGalleryCategories,
   getRoomWalls,
   resolveArtworkPreviewMode,
   resolveWallImageUrl,
+  SUPPORTED_CURRENCIES,
 } from '../assets';
+import { useCurrency } from '../currency';
 import type {
   AdminPermission,
   Artwork,
@@ -44,6 +50,7 @@ import type {
   ProvenanceEntry,
   ResolvedPreviewMode,
   RoomWallPreset,
+  SupportedCurrency,
   SystemSettings,
 } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
@@ -55,6 +62,7 @@ interface CmsViewProps {
 type CmsTab = 'catalog' | 'auctions' | 'editorial' | 'orders' | 'settings';
 
 export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
+  const { formatPrice } = useCurrency();
   const [adminUser, setAdminUser] = useState<AuthSessionUser | null>(null);
   const [ownerConfigured, setOwnerConfigured] = useState<boolean>(true);
   const [envPasscodeActive, setEnvPasscodeActive] = useState<boolean>(false);
@@ -179,6 +187,14 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
 
   // Tracking number input map per order
   const [trackingInputs, setTrackingInputs] = useState<Record<string, string>>({});
+
+  // Production readiness test email form
+  const [testEmailTo, setTestEmailTo] = useState('we@soullmongallery.com');
+  const [testEmailSending, setTestEmailSending] = useState(false);
+  const [testEmailStatus, setTestEmailStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   const loadAdminOverview = async () => {
     try {
@@ -1423,7 +1439,9 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                             />
                           </div>
                           <div>
-                            <label className="block text-stone-600 mb-1">Direct Purchase Price (IDR)</label>
+                            <label className="block text-stone-600 mb-1">
+                              Base Price in IDR (Display preview: {formatPrice(artForm.priceIdr)})
+                            </label>
                             <input
                               type="number"
                               required
@@ -2098,7 +2116,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               )}
                             </td>
                             <td className="py-3 px-4 text-right tabular-nums font-medium text-stone-900 whitespace-nowrap">
-                              {formatIdr(art.priceIdr)}
+                              {formatPrice(art.priceIdr)}
                             </td>
                             <td className="py-3 px-4">
                               <select
@@ -2408,10 +2426,10 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                             {AUCTION_STATUS_LABEL[auc.status] || auc.status}
                           </td>
                           <td className="py-3 px-4 text-right tabular-nums font-semibold">
-                            {formatIdr(auc.bidCount > 0 ? auc.currentBid : auc.openingBid)}
+                            {formatPrice(auc.bidCount > 0 ? auc.currentBid : auc.openingBid)}
                           </td>
                           <td className="py-3 px-4 text-right tabular-nums text-stone-600">
-                            {formatIdr(auc.reservePrice)}
+                            {formatPrice(auc.reservePrice)}
                           </td>
                           <td className="py-3 px-4 tabular-nums text-stone-600">
                             {formatDateTime(auc.endTime)}
@@ -2659,7 +2677,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                           </div>
                           <div className="text-right tabular-nums">
                             <p className="text-base font-semibold text-stone-900">
-                              {formatIdr(ord.totalAmount)}
+                              {formatPrice(ord.totalAmount)}
                             </p>
                             <p className="text-[11px] text-stone-500">{ord.paymentGatewayRef}</p>
                           </div>
@@ -2759,7 +2777,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                             </td>
                             <td className="py-3 px-4">{dep.artworkTitle}</td>
                             <td className="py-3 px-4 text-right tabular-nums font-semibold">
-                              {formatIdr(dep.amount)}
+                              {formatPrice(dep.amount)}
                             </td>
                             <td className="py-3 px-4 uppercase font-medium">{dep.status}</td>
                             <td className="py-3 px-4 text-right space-x-2">
@@ -2801,6 +2819,154 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
           {/* TAB 5: SETTINGS, STAFF & AUDIT LOG */}
           {activeTab === 'settings' && overview && settingsDraft && (
             <div className="space-y-8">
+              {/* Production Readiness & Email Delivery */}
+              {overview.readiness && (
+                <section className="bg-white border border-stone-200 p-6 space-y-5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-3">
+                    <div>
+                      <h2 className="font-serif-display uppercase text-2xl font-semibold text-stone-900">
+                        Production Readiness & Live Integrations
+                      </h2>
+                      <p className="text-[11px] text-stone-500 mt-0.5">
+                        Configure credentials in server environment variables (.env) before launching{' '}
+                        {settingsDraft.galleryDomain || 'soullmongallery.com'}.
+                      </p>
+                    </div>
+                    <span className="text-[11px] uppercase tracking-wider px-2.5 py-1 border border-stone-200 bg-[#FBF9F5] text-stone-700">
+                      APP URL: {overview.readiness.appUrl}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {[
+                      {
+                        label: 'Persistent Database',
+                        ready: overview.readiness.storageMode !== 'json',
+                        status:
+                          overview.readiness.storageMode === 'json'
+                            ? 'Local JSON (Preview Only)'
+                            : `${overview.readiness.storageMode.toUpperCase()} (${overview.readiness.storageDetail})`,
+                      },
+                      {
+                        label: 'Owner Account Claimed',
+                        ready: overview.readiness.ownerConfigured,
+                        status: overview.readiness.ownerConfigured ? 'Configured' : 'Not Claimed Yet',
+                      },
+                      {
+                        label: 'Stripe Checkout (USD / Global)',
+                        ready: overview.readiness.stripeConfigured,
+                        status: overview.readiness.stripeConfigured
+                          ? 'Live / Sandbox Key Active'
+                          : 'STRIPE_SECRET_KEY missing',
+                      },
+                      {
+                        label: 'Midtrans Snap (IDR / VA / QRIS)',
+                        ready: overview.readiness.midtransConfigured,
+                        status: overview.readiness.midtransConfigured
+                          ? 'Live / Sandbox Key Active'
+                          : 'MIDTRANS_SERVER_KEY missing',
+                      },
+                      {
+                        label: 'Webhook Signatures',
+                        ready:
+                          overview.readiness.webhookSecretConfigured ||
+                          overview.readiness.midtransConfigured,
+                        status: overview.readiness.webhookSecretConfigured
+                          ? 'Webhook Secret Configured'
+                          : 'PAYMENT_WEBHOOK_SECRET / STRIPE_WEBHOOK_SECRET missing',
+                      },
+                      {
+                        label: 'Transactional Email (SMTP)',
+                        ready: overview.readiness.smtpConfigured,
+                        status: overview.readiness.smtpConfigured
+                          ? `Sending from ${settingsDraft.orderEmail || 'order@soullmongallery.com'}`
+                          : 'SMTP_HOST / SMTP_USER / SMTP_PASS missing',
+                      },
+                    ].map((item) => (
+                      <div
+                        key={item.label}
+                        className={`p-3.5 border flex items-start gap-2.5 ${
+                          item.ready
+                            ? 'border-emerald-200 bg-emerald-50/40'
+                            : 'border-amber-200 bg-amber-50/40'
+                        }`}
+                      >
+                        {item.ready ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                        ) : (
+                          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-semibold text-stone-900">{item.label}</p>
+                          <p className="text-[11px] text-stone-600 mt-0.5 break-words">
+                            {item.status}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="border-t border-stone-200 pt-4 flex flex-col md:flex-row md:items-end justify-between gap-4">
+                    <div className="space-y-1">
+                      <p className="font-semibold text-stone-900 flex items-center gap-1.5">
+                        <Mail className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                        Test SMTP Order Email Delivery ({settingsDraft.orderEmail || 'order@soullmongallery.com'})
+                      </p>
+                      <p className="text-[11px] text-stone-500">
+                        Verify order confirmation, tracking update, and auction winner notification emails.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="email"
+                        value={testEmailTo}
+                        onChange={(e) => setTestEmailTo(e.target.value)}
+                        placeholder="we@soullmongallery.com"
+                        className="border border-stone-300 px-3 py-2 text-xs w-64"
+                      />
+                      <button
+                        type="button"
+                        disabled={testEmailSending}
+                        onClick={async () => {
+                          setTestEmailSending(true);
+                          setTestEmailStatus(null);
+                          try {
+                            const res = await api.adminSendTestEmail(testEmailTo);
+                            setTestEmailStatus({
+                              ok: true,
+                              message: `Test email sent to ${res.to}${res.messageId ? ` (${res.messageId})` : ''}.`,
+                            });
+                          } catch (err) {
+                            setTestEmailStatus({
+                              ok: false,
+                              message:
+                                err instanceof Error ? err.message : 'Failed to send test email.',
+                            });
+                          } finally {
+                            setTestEmailSending(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 bg-[#1C1917] text-white px-4 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] disabled:opacity-50"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        {testEmailSending ? 'Sending...' : 'Send Test Email'}
+                      </button>
+                    </div>
+                  </div>
+                  {testEmailStatus && (
+                    <div
+                      className={`p-3 border text-xs ${
+                        testEmailStatus.ok
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-red-50 border-red-200 text-red-800'
+                      }`}
+                    >
+                      {testEmailStatus.message}
+                    </div>
+                  )}
+                </section>
+              )}
+
               <form
                 onSubmit={handleSaveSettings}
                 className="bg-white border border-stone-200 p-6 space-y-5 text-xs"
@@ -2927,6 +3093,62 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                       }
                       className="w-full border border-stone-300 px-3 py-2"
                     />
+                  </div>
+                </div>
+
+                <div className="space-y-3 pt-4 border-t border-stone-200">
+                  <div>
+                    <p className="font-semibold text-stone-900 uppercase">
+                      Default Display Currency & Exchange Rates
+                    </p>
+                    <p className="text-[11px] text-stone-500 mt-0.5">
+                      Set the default currency shown to visitors (USD by default) and the IDR conversion rate per currency unit.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                    <div>
+                      <label className="block text-stone-600 mb-1">Default Currency</label>
+                      <select
+                        value={settingsDraft.defaultCurrency || 'USD'}
+                        onChange={(e) =>
+                          setSettingsDraft({
+                            ...settingsDraft,
+                            defaultCurrency: e.target.value as SupportedCurrency,
+                          })
+                        }
+                        className="w-full border border-stone-300 bg-white px-3 py-2"
+                      >
+                        {SUPPORTED_CURRENCIES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {SUPPORTED_CURRENCIES.filter((c) => c.code !== 'IDR').map((c) => (
+                      <div key={c.code}>
+                        <label className="block text-stone-600 mb-1">1 {c.code} = (IDR)</label>
+                        <input
+                          type="number"
+                          min={100}
+                          value={
+                            settingsDraft.currencyRates?.[c.code] ??
+                            DEFAULT_CURRENCY_RATES[c.code]
+                          }
+                          onChange={(e) =>
+                            setSettingsDraft({
+                              ...settingsDraft,
+                              currencyRates: {
+                                ...DEFAULT_CURRENCY_RATES,
+                                ...(settingsDraft.currencyRates || {}),
+                                [c.code]: Number(e.target.value) || DEFAULT_CURRENCY_RATES[c.code],
+                              },
+                            })
+                          }
+                          className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                        />
+                      </div>
+                    ))}
                   </div>
                 </div>
 

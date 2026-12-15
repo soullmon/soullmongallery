@@ -4,11 +4,11 @@ import type { PublicAuction } from '../api';
 import {
   ARTWORK_STATUS_LABEL,
   formatCountdown,
-  formatIdr,
   GALLERY_ASSETS,
   getCategoryLabel,
   getGalleryCategories,
 } from '../assets';
+import { useCurrency } from '../currency';
 import type { Artwork, ArtworkStatus, EditorialContent, SystemSettings } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
 
@@ -39,6 +39,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   onSelectArtwork,
   onJumpToLiveAuctions,
 }) => {
+  const { formatPrice } = useCurrency();
   const [category, setCategory] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'all' | ArtworkStatus>(initialStatusFilter);
   const [sizeFilter, setSizeFilter] = useState<'all' | 'small' | 'medium' | 'large'>('all');
@@ -283,9 +284,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 className="w-full min-w-0 border border-stone-300 bg-white px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A]"
               >
                 <option value="all">All Price Ranges</option>
-                <option value="under15">Under Rp 15M</option>
-                <option value="15to30">Rp 15M – Rp 30M</option>
-                <option value="over30">Above Rp 30M</option>
+                <option value="under15">Under {formatPrice(15000000)}</option>
+                <option value="15to30">{formatPrice(15000000)} – {formatPrice(30000000)}</option>
+                <option value="over30">Above {formatPrice(30000000)}</option>
               </select>
             </div>
           </div>
@@ -369,7 +370,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                       </h3>
 
                       <p className="font-sans tabular-nums text-sm sm:text-base font-bold text-stone-900 leading-tight">
-                        {formatIdr(displayPrice)}
+                        {formatPrice(displayPrice)}
                       </p>
 
                       <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] text-stone-500 pt-0.5">
