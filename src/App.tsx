@@ -360,7 +360,7 @@ export const App: React.FC = () => {
                 route === 'auctions' ? 'text-white underline underline-offset-8' : ''
               }`}
             >
-              Live Auctions
+              Auctions
             </button>
             <button
               type="button"
@@ -387,7 +387,7 @@ export const App: React.FC = () => {
                 route === 'portal' ? 'text-white underline underline-offset-8' : ''
               }`}
             >
-              Orders & COA{unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}
+              Authentic {unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}
             </button>
           </nav>
 
@@ -575,6 +575,7 @@ export const App: React.FC = () => {
                 editorial={bootstrap.editorial}
                 artworks={bootstrap.artworks}
                 auctions={bootstrap.auctions}
+                settings={bootstrap.settings}
                 onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
               />
             )}
@@ -592,6 +593,7 @@ export const App: React.FC = () => {
                 user={buyerUser}
                 artworks={bootstrap.artworks}
                 editorial={bootstrap.editorial}
+                settings={bootstrap.settings}
                 deposits={myDeposits}
                 orders={myOrders}
                 notifications={myNotifications}
@@ -626,7 +628,39 @@ export const App: React.FC = () => {
       {/* Clean Minimal Footer */}
       <footer className="no-print border-t border-stone-200 bg-white mt-auto">
         <div className="max-w-[1380px] mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500">
-          <span>© 2026 soullmongallery · </span>
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1">
+            <span>
+              © 2026{' '}
+              <a
+                href={`https://${bootstrap?.settings?.galleryDomain || 'soullmongallery.com'}`}
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-stone-900 transition-colors"
+              >
+                {bootstrap?.settings?.galleryDomain || 'soullmongallery.com'}
+              </a>
+            </span>
+            <span className="text-stone-300">·</span>
+            <span>
+              Orders:{' '}
+              <a
+                href={`mailto:${bootstrap?.settings?.orderEmail || 'order@soullmongallery.com'}`}
+                className="hover:text-stone-900 transition-colors"
+              >
+                {bootstrap?.settings?.orderEmail || 'order@soullmongallery.com'}
+              </a>
+            </span>
+            <span className="text-stone-300">·</span>
+            <span>
+              Services & Partnerships:{' '}
+              <a
+                href={`mailto:${bootstrap?.settings?.studioEmail || 'studio@soullmongallery.com'}`}
+                className="hover:text-stone-900 transition-colors"
+              >
+                {bootstrap?.settings?.studioEmail || 'studio@soullmongallery.com'}
+              </a>
+            </span>
+          </div>
           <div className="flex items-center gap-6">
             <button type="button" onClick={() => navigate('auctions')} className="hover:text-stone-900">
               Auction Rules

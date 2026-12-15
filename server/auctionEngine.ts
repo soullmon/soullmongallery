@@ -379,7 +379,7 @@ export function settleAuctionAtomic(
       const winnerId = auction.highestBidderId;
       const winnerAccount = db.accounts.find((u) => u.id === winnerId);
       const winnerName = winnerAccount?.name || auction.highestBidderAlias || 'Auction Winner';
-      const winnerEmail = winnerAccount?.email || 'collector@soullmongallery.id';
+      const winnerEmail = winnerAccount?.email || 'collector@soullmongallery.com';
 
       // Apply winner's held deposit if any
       let depositApplied = 0;

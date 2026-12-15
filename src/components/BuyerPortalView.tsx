@@ -8,6 +8,7 @@ import type {
   DepositRecord,
   EditorialContent,
   Order,
+  SystemSettings,
   UserNotification,
 } from '../../shared/types';
 
@@ -15,6 +16,7 @@ interface BuyerPortalViewProps {
   user: AuthSessionUser | null;
   artworks: Artwork[];
   editorial: EditorialContent;
+  settings?: SystemSettings;
   deposits: DepositRecord[];
   orders: Order[];
   notifications: UserNotification[];
@@ -27,6 +29,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
   user,
   artworks,
   editorial,
+  settings,
   deposits,
   orders,
   notifications,
@@ -64,6 +67,22 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
           <h1 className="font-serif-display uppercase text-3xl font-semibold text-stone-900 mt-1">
             Notifications, Deposits & Order History
           </h1>
+          <p className="text-xs text-stone-500 mt-2">
+            Orders & Acquisitions:{' '}
+            <a
+              href={`mailto:${settings?.orderEmail || 'order@soullmongallery.com'}`}
+              className="text-stone-800 hover:underline"
+            >
+              {settings?.orderEmail || 'order@soullmongallery.com'}
+            </a>
+            {' · '}Client Services & Partnerships:{' '}
+            <a
+              href={`mailto:${settings?.studioEmail || 'studio@soullmongallery.com'}`}
+              className="text-stone-800 hover:underline"
+            >
+              {settings?.studioEmail || 'studio@soullmongallery.com'}
+            </a>
+          </p>
         </div>
         {!user && (
           <button

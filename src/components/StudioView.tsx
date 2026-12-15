@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import type { PublicAuction } from '../api';
-import type { Artwork, EditorialContent } from '../../shared/types';
+import type { Artwork, EditorialContent, SystemSettings } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
 
 interface StudioViewProps {
   editorial: EditorialContent;
   artworks: Artwork[];
   auctions: PublicAuction[];
+  settings?: SystemSettings;
   onSelectArtwork: (artwork: Artwork) => void;
 }
 
@@ -22,6 +23,7 @@ function getMasonryColumnClass(count: number): string {
 export const StudioView: React.FC<StudioViewProps> = ({
   editorial,
   artworks,
+  settings,
   onSelectArtwork,
 }) => {
   const [selectedYear, setSelectedYear] = useState<string>('all');
@@ -71,6 +73,15 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
           <p className="text-xs sm:text-sm text-stone-600 leading-relaxed max-w-3xl line-clamp-3 sm:line-clamp-none">
             {editorial.artistBio}
+          </p>
+          <p className="text-[11px] sm:text-xs text-stone-500 pt-0.5">
+            Services & Partnerships:{' '}
+            <a
+              href={`mailto:${settings?.studioEmail || 'studio@soullmongallery.com'}`}
+              className="text-stone-800 hover:underline"
+            >
+              {settings?.studioEmail || 'studio@soullmongallery.com'}
+            </a>
           </p>
         </div>
       </section>

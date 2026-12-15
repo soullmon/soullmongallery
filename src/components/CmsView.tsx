@@ -62,7 +62,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
 
   // Auth forms
   const [authName, setAuthName] = useState('Soullmon Owner');
-  const [authEmail, setAuthEmail] = useState('owner@soullmongallery.id');
+  const [authEmail, setAuthEmail] = useState('we@soullmongallery.com');
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
@@ -2891,6 +2891,45 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-stone-200">
+                  <div>
+                    <label className="block text-stone-600 mb-1">Primary Gallery Domain</label>
+                    <input
+                      type="text"
+                      placeholder="soullmongallery.com"
+                      value={settingsDraft.galleryDomain ?? 'soullmongallery.com'}
+                      onChange={(e) =>
+                        setSettingsDraft({ ...settingsDraft, galleryDomain: e.target.value })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Services & Partnerships Email</label>
+                    <input
+                      type="email"
+                      placeholder="studio@soullmongallery.com"
+                      value={settingsDraft.studioEmail ?? 'studio@soullmongallery.com'}
+                      onChange={(e) =>
+                        setSettingsDraft({ ...settingsDraft, studioEmail: e.target.value })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-stone-600 mb-1">Orders & Acquisitions Email</label>
+                    <input
+                      type="email"
+                      placeholder="order@soullmongallery.com"
+                      value={settingsDraft.orderEmail ?? 'order@soullmongallery.com'}
+                      onChange={(e) =>
+                        setSettingsDraft({ ...settingsDraft, orderEmail: e.target.value })
+                      }
+                      className="w-full border border-stone-300 px-3 py-2"
+                    />
+                  </div>
+                </div>
+
                 <div className="space-y-3 pt-4 border-t border-stone-200">
                   <div>
                     <p className="font-semibold text-stone-900 uppercase">
@@ -3013,6 +3052,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                       <input
                         type="email"
                         required
+                        placeholder="team@soullmongallery.com"
                         value={staffForm.email}
                         onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
                         className="w-full border border-stone-300 bg-white px-2.5 py-2"

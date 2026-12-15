@@ -354,9 +354,9 @@ function createSeedDatabase(): GalleryDatabase {
       'Auction winners must complete settlement within 48 hours after closing; non-payment may result in forfeiture of the security deposit.',
       'Buy It Now immediately closes the auction session and secures the work for the first collector to confirm acquisition.',
     ],
-    seoTitle: 'soullmongallery — Fine Art, Collectibles & Live Auctions',
+    seoTitle: 'soullmongallery — Fine Art, Collectibles & Auctions',
     seoDescription:
-      'Official platform for soullmongallery original paintings and collectibles with direct acquisition, live auctions, and verified COA records.',
+      'Official platform for soullmongallery original paintings and collectibles with direct acquisition, auctions, and verified COA records.',
   };
 
   const settings: SystemSettings = {
@@ -366,6 +366,9 @@ function createSeedDatabase(): GalleryDatabase {
     woodenCratePerM2Idr: 180000,
     insuranceRatePercent: 1.5,
     pickupAddress: 'soullmongallery Studio, Jl. Kemang Timur No. 42, North Jakarta 12730',
+    galleryDomain: 'soullmongallery.com',
+    studioEmail: 'studio@soullmongallery.com',
+    orderEmail: 'order@soullmongallery.com',
     paymentMethods: [
       {
         id: 'va_bca',
@@ -656,6 +659,26 @@ function migrateIndonesianSeedToEnglish(db: GalleryDatabase): boolean {
       }
     }
     changed = true;
+  }
+
+  // 10. Configure primary domain soullmongallery.com, owner email we@soullmongallery.com, and aliases
+  if (!db.settings.galleryDomain || db.settings.galleryDomain === 'soullmongallery.id') {
+    db.settings.galleryDomain = 'soullmongallery.com';
+    changed = true;
+  }
+  if (!db.settings.studioEmail || db.settings.studioEmail.endsWith('@soullmongallery.id')) {
+    db.settings.studioEmail = 'studio@soullmongallery.com';
+    changed = true;
+  }
+  if (!db.settings.orderEmail || db.settings.orderEmail.endsWith('@soullmongallery.id')) {
+    db.settings.orderEmail = 'order@soullmongallery.com';
+    changed = true;
+  }
+  for (const acc of db.accounts) {
+    if (acc.role === 'owner' && acc.email === 'owner@soullmongallery.id') {
+      acc.email = 'we@soullmongallery.com';
+      changed = true;
+    }
   }
 
   return changed;

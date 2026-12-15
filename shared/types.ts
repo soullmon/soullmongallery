@@ -239,6 +239,9 @@ export interface SystemSettings {
   woodenCratePerM2Idr: number;
   insuranceRatePercent: number;
   pickupAddress: string;
+  galleryDomain?: string;
+  studioEmail?: string;
+  orderEmail?: string;
   paymentMethods: PaymentMethodConfig[];
   categories: GalleryCategory[];
   categoryPreviewModes?: Record<string, ResolvedPreviewMode>;

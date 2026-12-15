@@ -375,7 +375,7 @@ app.post(
     }
 
     const name = sanitizeText(req.body?.name, 80) || 'Gallery Owner';
-    const email = sanitizeText(req.body?.email, 120).toLowerCase() || 'owner@soullmongallery.id';
+    const email = sanitizeText(req.body?.email, 120).toLowerCase() || 'we@soullmongallery.com';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (password.length < 6) {
       res.status(400).json({ error: 'Owner password must be at least 6 characters.' });
@@ -426,7 +426,7 @@ app.post(
       const sessionUser = {
         id: ownerAccount?.id || 'usr-owner-env',
         name: ownerAccount?.name || 'Gallery Owner',
-        email: ownerAccount?.email || email || 'owner@soullmongallery.id',
+        email: ownerAccount?.email || email || 'we@soullmongallery.com',
         alias: 'Owner',
         role: 'owner' as const,
         permissions: ['catalog', 'auctions', 'editorial', 'orders', 'settings'] as AdminPermission[],
@@ -876,7 +876,7 @@ app.post(
             throw new Error(`"${art.title}" is no longer available for purchase.`);
           }
           if (art.saleMode === 'auction') {
-            throw new Error(`"${art.title}" is available via live auction only.`);
+            throw new Error(`"${art.title}" is available via auction only.`);
           }
           artworks.push(art);
         }
@@ -2264,6 +2264,20 @@ app.put('/api/admin/settings', requireAdmin('settings'), async (req: Authenticat
   if (b.woodenCratePerM2Idr !== undefined) db.settings.woodenCratePerM2Idr = Math.max(0, Number(b.woodenCratePerM2Idr));
   if (b.insuranceRatePercent !== undefined) db.settings.insuranceRatePercent = Math.max(0, Number(b.insuranceRatePercent));
   if (b.pickupAddress) db.settings.pickupAddress = sanitizeText(b.pickupAddress, 280);
+  if (typeof b.galleryDomain === 'string' && b.galleryDomain.trim()) {
+    db.settings.galleryDomain = sanitizeText(b.galleryDomain, 120)
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '');
+  }
+  if (typeof b.studioEmail === 'string' && b.studioEmail.trim()) {
+    const cleanStudio = sanitizeText(b.studioEmail, 120).toLowerCase();
+    if (cleanStudio.includes('@')) db.settings.studioEmail = cleanStudio;
+  }
+  if (typeof b.orderEmail === 'string' && b.orderEmail.trim()) {
+    const cleanOrder = sanitizeText(b.orderEmail, 120).toLowerCase();
+    if (cleanOrder.includes('@')) db.settings.orderEmail = cleanOrder;
+  }
   if (Array.isArray(b.paymentMethods)) {
     db.settings.paymentMethods = b.paymentMethods;
   }

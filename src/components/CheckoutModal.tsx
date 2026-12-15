@@ -350,6 +350,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </span>
             </div>
 
+            <p className="text-xs text-stone-500">
+              Questions regarding crating, shipping, or handover? Contact{' '}
+              <a
+                href={`mailto:${settings.orderEmail || 'order@soullmongallery.com'}`}
+                className="text-stone-900 underline underline-offset-2"
+              >
+                {settings.orderEmail || 'order@soullmongallery.com'}
+              </a>
+              .
+            </p>
+
             <div className="no-print flex flex-wrap gap-3 pt-2">
               <button
                 type="button"
