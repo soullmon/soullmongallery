@@ -338,6 +338,8 @@ function createSeedDatabase(): GalleryDatabase {
     heroSubtitle:
       'A private curated platform for original paintings, collectible sculptures, and archival editions — available through direct acquisition and certified real-time auctions.',
     heroBannerImage: '/gallery/featured.jpeg',
+    featuredArtworkId: 'art-001',
+    featuredBannerImage: '',
     curatorialNote:
       'Every work at soullmongallery originates from physical material exploration in our Jakarta studio. From thick impasto oil canvases to hand-cast resin sculptures, each piece includes a serialized Certificate of Authenticity (COA) and full provenance archive.',
     collectionStatement:
@@ -456,6 +458,8 @@ function migrateIndonesianSeedToEnglish(db: GalleryDatabase): boolean {
     db.editorial = {
       ...seed.editorial,
       heroBannerImage: db.editorial.heroBannerImage || seed.editorial.heroBannerImage,
+      featuredArtworkId: db.editorial.featuredArtworkId || '',
+      featuredBannerImage: db.editorial.featuredBannerImage || '',
       artistImage: db.editorial.artistImage || seed.editorial.artistImage,
     };
     changed = true;
@@ -791,6 +795,12 @@ function resolveSqlConfig(): {
 
 function hydrateAndMigrateDb(parsed: GalleryDatabase): { db: GalleryDatabase; migrated: boolean } {
   const migrated = migrateIndonesianSeedToEnglish(parsed);
+  if (parsed.editorial.featuredArtworkId === undefined) {
+    parsed.editorial.featuredArtworkId = '';
+  }
+  if (parsed.editorial.featuredBannerImage === undefined) {
+    parsed.editorial.featuredBannerImage = '';
+  }
   parsed.settings.categoryPreviewModes = Object.fromEntries(
     (parsed.settings.categories || DEFAULT_CATEGORIES).map((c) => [c.name, c.defaultPreviewMode])
   );

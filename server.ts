@@ -2237,7 +2237,7 @@ app.get('/api/coa-doc/:filename', (req, res) => {
 async function handleValidatedMediaUpload(
   req: AuthenticatedRequest,
   res: express.Response,
-  prefix: 'preview' | 'artwork'
+  prefix: 'preview' | 'artwork' | 'editorial'
 ) {
   const mimeTypeRaw = sanitizeText(req.body?.mimeType, 80).toLowerCase();
   const base64Input = typeof req.body?.base64Data === 'string' ? req.body.base64Data.trim() : '';
@@ -2330,9 +2330,17 @@ app.post(
   }
 );
 
+app.post(
+  '/api/admin/upload-editorial-image',
+  requireAdmin('editorial'),
+  async (req: AuthenticatedRequest, res) => {
+    await handleValidatedMediaUpload(req, res, 'editorial');
+  }
+);
+
 app.get('/api/media/:filename', (req, res) => {
   const filename = String(req.params.filename || '');
-  const match = /^(preview|artwork)-[a-f0-9]+\.(png|jpe?g|webp)$/i.exec(filename);
+  const match = /^(preview|artwork|editorial)-[a-f0-9]+\.(png|jpe?g|webp)$/i.exec(filename);
   if (!match) {
     res.status(404).send('Image not found.');
     return;
@@ -2481,9 +2489,26 @@ app.put('/api/admin/editorial', requireAdmin('editorial'), async (req: Authentic
   const b = req.body || {};
   if (b.heroTitle) db.editorial.heroTitle = sanitizeText(b.heroTitle, 140);
   if (b.heroSubtitle) db.editorial.heroSubtitle = sanitizeText(b.heroSubtitle, 400);
-  if (b.heroBannerImage) {
+  if (b.heroBannerImage !== undefined) {
     const cleanImg = sanitizeImageOrDocUrl(b.heroBannerImage);
-    if (cleanImg) db.editorial.heroBannerImage = cleanImg;
+    db.editorial.heroBannerImage = cleanImg || '';
+  }
+  if (b.featuredArtworkId !== undefined) {
+    const cleanId = sanitizeText(b.featuredArtworkId, 80);
+    if (!cleanId) {
+      db.editorial.featuredArtworkId = '';
+    } else {
+      const targetArt = db.artworks.find((a) => a.id === cleanId);
+      if (targetArt) {
+        db.editorial.featuredArtworkId = targetArt.id;
+        targetArt.featured = true;
+        targetArt.updatedAt = new Date().toISOString();
+      }
+    }
+  }
+  if (b.featuredBannerImage !== undefined) {
+    const cleanFeatImg = sanitizeImageOrDocUrl(b.featuredBannerImage);
+    db.editorial.featuredBannerImage = cleanFeatImg || '';
   }
   if (b.curatorialNote) db.editorial.curatorialNote = sanitizeText(b.curatorialNote, 2000);
   if (b.collectionStatement) db.editorial.collectionStatement = sanitizeText(b.collectionStatement, 2000);
@@ -2505,9 +2530,10 @@ app.put('/api/admin/editorial', requireAdmin('editorial'), async (req: Authentic
     action: 'UPDATE_EDITORIAL',
     targetType: 'editorial',
     targetId: 'global',
-    details: 'Updated editorial copy, auction rules, and SEO settings.',
+    details: 'Updated editorial copy, hero/featured visuals, auction rules, and SEO settings.',
   });
   await saveDb();
+  broadcastSse('artwork:updated', { editorial: db.editorial });
   res.json({ editorial: db.editorial });
 });
 

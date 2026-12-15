@@ -181,6 +181,8 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
   const [editorialDraft, setEditorialDraft] = useState<EditorialContent | null>(null);
   const [rulesText, setRulesText] = useState('');
   const [settingsDraft, setSettingsDraft] = useState<SystemSettings | null>(null);
+  const [heroBannerUploading, setHeroBannerUploading] = useState(false);
+  const [featuredBannerUploading, setFeaturedBannerUploading] = useState(false);
 
   // Staff creation form
   const [staffForm, setStaffForm] = useState({
@@ -694,6 +696,43 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
     }
   };
 
+  const handleEditorialImageUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    target: 'heroBannerImage' | 'featuredBannerImage'
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file || !editorialDraft) return;
+    setCmsError('');
+    if (target === 'heroBannerImage') setHeroBannerUploading(true);
+    else setFeaturedBannerUploading(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error('Failed to read image file.'));
+        };
+        reader.onerror = () => reject(new Error('Failed to read image file.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await api.adminUploadEditorialImage({
+        fileName: file.name,
+        mimeType: file.type,
+        base64Data: dataUrl,
+      });
+      setEditorialDraft((prev) => (prev ? { ...prev, [target]: res.imageUrl } : prev));
+      setCmsFeedback(
+        `${target === 'heroBannerImage' ? 'Hero background image' : 'Featured spotlight image'} uploaded. Click Save Editorial Content to apply.`
+      );
+    } catch (err) {
+      setCmsError(err instanceof Error ? err.message : 'Failed to upload image.');
+    } finally {
+      if (target === 'heroBannerImage') setHeroBannerUploading(false);
+      else setFeaturedBannerUploading(false);
+      e.target.value = '';
+    }
+  };
+
   const handleSaveEditorial = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editorialDraft) return;
@@ -706,7 +745,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
           .map((s) => s.trim())
           .filter(Boolean),
       });
-      notifyAction('Editorial content, auction rules, and SEO updated.');
+      notifyAction('Editorial content, hero/featured images, auction rules, and SEO updated.');
     } catch (err) {
       setCmsError(err instanceof Error ? err.message : 'Failed to save editorial content.');
     }
@@ -1364,6 +1403,15 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                           Featured Works ({featuredCount})
                         </button>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('editorial')}
+                        className="border border-stone-300 bg-white text-stone-700 hover:border-stone-900 px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        Hero &amp; Featured Images
+                      </button>
 
                       <button
                         type="button"
@@ -2707,17 +2755,21 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
           {activeTab === 'editorial' && editorialDraft && (
             <form
               onSubmit={handleSaveEditorial}
-              className="bg-white border border-stone-200 p-6 space-y-5 text-xs"
+              className="bg-white border border-stone-200 p-6 space-y-6 text-xs"
             >
               <div className="border-b border-stone-200 pb-3">
                 <h2 className="font-serif-display uppercase text-2xl font-semibold text-stone-900">
-                  Editorial Content, Banner & SEO Settings
+                  Editorial Content, Hero, Featured &amp; SEO Settings
                 </h2>
+                <p className="text-stone-500 mt-0.5">
+                  Replace the homepage Hero background banner, choose the Featured Spotlight work or upload a custom Featured image, and edit gallery copy.
+                </p>
               </div>
 
+              {/* Hero Title & Subtitle */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-stone-600 mb-1">Homepage Hero Title</label>
+                  <label className="block text-stone-600 mb-1 font-medium">Homepage Hero Title</label>
                   <input
                     type="text"
                     value={editorialDraft.heroTitle}
@@ -2728,28 +2780,201 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                   />
                 </div>
                 <div>
-                  <label className="block text-stone-600 mb-1">Banner Image URL</label>
+                  <label className="block text-stone-600 mb-1 font-medium">Hero Subtitle</label>
                   <input
                     type="text"
-                    value={editorialDraft.heroBannerImage}
+                    value={editorialDraft.heroSubtitle}
                     onChange={(e) =>
-                      setEditorialDraft({ ...editorialDraft, heroBannerImage: e.target.value })
+                      setEditorialDraft({ ...editorialDraft, heroSubtitle: e.target.value })
                     }
                     className="w-full border border-stone-300 px-3 py-2"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-stone-600 mb-1">Hero Subtitle</label>
-                <textarea
-                  rows={2}
-                  value={editorialDraft.heroSubtitle}
-                  onChange={(e) =>
-                    setEditorialDraft({ ...editorialDraft, heroSubtitle: e.target.value })
-                  }
-                  className="w-full border border-stone-300 px-3 py-2"
-                />
+              {/* Hero Banner Image & Featured Spotlight Visuals */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 bg-[#FBF9F5] border border-stone-200 p-4">
+                {/* 1. Hero Background Image */}
+                <div className="space-y-3 bg-white border border-stone-200 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-700">
+                        1. Homepage Hero Background Image
+                      </p>
+                      <p className="text-[11px] text-stone-500 mt-0.5">
+                        Full-width banner background behind the Hero title on the Catalog homepage.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="relative h-36 bg-stone-900 overflow-hidden border border-stone-200 flex items-center justify-center">
+                    {editorialDraft.heroBannerImage ? (
+                      <ArtworkImage
+                        src={editorialDraft.heroBannerImage}
+                        alt="Hero banner preview"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-stone-400 text-[11px]">
+                        No hero banner set (falls back to studio banner)
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 bg-[#1E3A8A] text-white px-3 py-1.5 text-xs font-medium cursor-pointer hover:bg-blue-900">
+                      <Upload className="w-3.5 h-3.5" />
+                      {heroBannerUploading ? 'Uploading...' : 'Upload Hero Image'}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        disabled={heroBannerUploading}
+                        onChange={(e) => handleEditorialImageUpload(e, 'heroBannerImage')}
+                        className="hidden"
+                      />
+                    </label>
+                    {editorialDraft.heroBannerImage && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditorialDraft({ ...editorialDraft, heroBannerImage: '' })
+                        }
+                        className="border border-stone-300 px-2.5 py-1.5 text-red-700 hover:border-red-700"
+                      >
+                        Reset / Clear
+                      </button>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-stone-500 mb-1">
+                      Or Paste Hero Image URL
+                    </label>
+                    <input
+                      type="text"
+                      value={editorialDraft.heroBannerImage}
+                      onChange={(e) =>
+                        setEditorialDraft({ ...editorialDraft, heroBannerImage: e.target.value })
+                      }
+                      placeholder="/api/media/... or /gallery/featured.jpeg"
+                      className="w-full border border-stone-300 px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* 2. Featured Spotlight Card & Image */}
+                {(() => {
+                  const artworksList = overview?.artworks || [];
+                  const resolvedFeaturedArt =
+                    (editorialDraft.featuredArtworkId
+                      ? artworksList.find((a) => a.id === editorialDraft.featuredArtworkId)
+                      : undefined) ||
+                    artworksList.find((a) => a.featured) ||
+                    artworksList[0] ||
+                    null;
+                  const previewFeaturedSrc =
+                    editorialDraft.featuredBannerImage || resolvedFeaturedArt?.images[0] || '';
+
+                  return (
+                    <div className="space-y-3 bg-white border border-stone-200 p-4">
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-700">
+                          2. Featured Work &amp; Featured Card Image
+                        </p>
+                        <p className="text-[11px] text-stone-500 mt-0.5">
+                          Choose which artwork appears in the Hero Featured card and optionally upload a custom Featured image.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] text-stone-600 mb-1 font-medium">
+                          Featured Artwork on Homepage Hero
+                        </label>
+                        <select
+                          value={editorialDraft.featuredArtworkId || ''}
+                          onChange={(e) =>
+                            setEditorialDraft({
+                              ...editorialDraft,
+                              featuredArtworkId: e.target.value,
+                            })
+                          }
+                          className="w-full border border-stone-300 bg-white px-3 py-2 text-xs"
+                        >
+                          <option value="">
+                            Auto — First Starred Featured Work
+                          </option>
+                          {artworksList.map((art) => (
+                            <option key={art.id} value={art.id}>
+                              {art.title} ({art.accessionNumber})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="relative h-36 bg-stone-100 overflow-hidden border border-stone-200 flex items-center justify-center">
+                        {previewFeaturedSrc ? (
+                          <ArtworkImage
+                            src={previewFeaturedSrc}
+                            alt={resolvedFeaturedArt?.title || 'Featured work preview'}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <span className="text-stone-400 text-[11px]">No featured image available</span>
+                        )}
+                        {resolvedFeaturedArt && (
+                          <span className="absolute bottom-1.5 left-1.5 bg-black/75 text-white px-2 py-0.5 text-[10px] uppercase tracking-wider">
+                            {editorialDraft.featuredBannerImage
+                              ? `Custom Image · ${resolvedFeaturedArt.title}`
+                              : `Cover · ${resolvedFeaturedArt.title}`}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-1.5 bg-[#1C1917] text-white px-3 py-1.5 text-xs font-medium cursor-pointer hover:bg-[#1E3A8A]">
+                          <Upload className="w-3.5 h-3.5" />
+                          {featuredBannerUploading ? 'Uploading...' : 'Upload Featured Image'}
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            disabled={featuredBannerUploading}
+                            onChange={(e) => handleEditorialImageUpload(e, 'featuredBannerImage')}
+                            className="hidden"
+                          />
+                        </label>
+                        {editorialDraft.featuredBannerImage && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditorialDraft({ ...editorialDraft, featuredBannerImage: '' })
+                            }
+                            className="border border-stone-300 px-2.5 py-1.5 text-stone-700 hover:border-stone-900"
+                          >
+                            Use Artwork Photo
+                          </button>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] text-stone-500 mb-1">
+                          Custom Featured Image URL (Optional — leave blank to use artwork&apos;s primary photo)
+                        </label>
+                        <input
+                          type="text"
+                          value={editorialDraft.featuredBannerImage || ''}
+                          onChange={(e) =>
+                            setEditorialDraft({
+                              ...editorialDraft,
+                              featuredBannerImage: e.target.value,
+                            })
+                          }
+                          placeholder="Leave blank to use selected artwork's Primary Cover..."
+                          className="w-full border border-stone-300 px-3 py-1.5 text-xs"
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div>

@@ -102,7 +102,12 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   }, [artworks, category, statusFilter, sizeFilter, priceFilter, searchQuery, auctionByArtwork]);
 
   const featuredArtwork =
-    artworks.find((a) => a.featured) || artworks[0] || null;
+    (editorial.featuredArtworkId
+      ? artworks.find((a) => a.id === editorial.featuredArtworkId)
+      : undefined) ||
+    artworks.find((a) => a.featured) ||
+    artworks[0] ||
+    null;
   const activeAuctionCount = auctions.filter((a) => a.status === 'active').length;
 
   return (
@@ -168,7 +173,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 className="relative w-full h-44 sm:h-48 lg:h-52 overflow-hidden text-left group shadow-md"
               >
                 <ArtworkImage
-                  src={featuredArtwork.images[0]}
+                  src={editorial.featuredBannerImage || featuredArtwork.images[0]}
                   alt={featuredArtwork.title}
                   className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                 />

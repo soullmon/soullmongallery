@@ -214,6 +214,8 @@ export interface EditorialContent {
   heroTitle: string;
   heroSubtitle: string;
   heroBannerImage: string;
+  featuredArtworkId?: string;
+  featuredBannerImage?: string;
   curatorialNote: string;
   collectionStatement: string;
   artistBio: string;
