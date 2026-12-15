@@ -471,7 +471,7 @@ export const App: React.FC = () => {
                 }}
                 className="hidden md:inline-flex items-center px-4 py-2 text-xs font-semibold btn-soullmon-gradient whitespace-nowrap shrink-0"
               >
-                Collector Sign In
+                Sign In
               </button>
             )}
 
@@ -544,7 +544,7 @@ export const App: React.FC = () => {
                   }}
                   className="w-full btn-soullmon-gradient py-2.5 text-xs font-semibold uppercase tracking-wider"
                 >
-                  Collector Sign In
+                 Sign In
                 </button>
               )}
             </div>

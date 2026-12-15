@@ -386,7 +386,7 @@ function createSeedDatabase(): GalleryDatabase {
       },
       {
         id: 'va_bca',
-        label: 'Bank Virtual Account (BCA / Mandiri)',
+        label: 'Bank Virtual Account',
         enabled: true,
         instructions: 'Automated verification via Midtrans / gallery payment gateway.',
       },

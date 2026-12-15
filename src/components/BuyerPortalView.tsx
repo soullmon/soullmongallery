@@ -92,7 +92,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
             onClick={onRequireAuth}
             className="bg-[#1C1917] text-white px-5 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A]"
           >
-            Collector Sign In
+            Sign In
           </button>
         )}
       </div>
