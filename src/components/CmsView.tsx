@@ -22,6 +22,9 @@ import {
   AlertTriangle,
   Mail,
   Send,
+  ArrowLeft,
+  ArrowRight,
+  ImagePlus,
 } from 'lucide-react';
 import { api, setAdminToken, type AdminOverviewResponse } from '../api';
 import {
@@ -98,7 +101,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
     priceIdr: 20000000,
     saleMode: 'both' as 'direct' | 'auction' | 'both',
     status: 'available' as ArtworkStatus,
-    images: ['/gallery/featured.jpeg'] as string[],
+    images: [] as string[],
     story: '',
     provenance: [
       {
@@ -132,6 +135,8 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
   const [artForm, setArtForm] = useState(() => createEmptyArtForm('Paintings'));
   const [coaUploading, setCoaUploading] = useState(false);
   const [previewImgUploading, setPreviewImgUploading] = useState(false);
+  const [artworkImgsUploading, setArtworkImgsUploading] = useState(false);
+  const [artworkUploadProgress, setArtworkUploadProgress] = useState('');
 
   // Category, Room Wall & Featured filters
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -306,7 +311,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
       priceIdr: art.priceIdr,
       saleMode: art.saleMode,
       status: art.status,
-      images: art.images.length > 0 ? [...art.images] : ['/gallery/featured.jpeg'],
+      images: art.images.length > 0 ? [...art.images] : [],
       story: art.story,
       provenance: Array.isArray(art.provenance)
         ? art.provenance.map((p) => ({ ...p }))
@@ -404,11 +409,72 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
     }
   };
 
+  const handleArtworkImagesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setCmsError('');
+    setArtworkImgsUploading(true);
+    const uploadedUrls: string[] = [];
+    try {
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        setArtworkUploadProgress(`Uploading ${i + 1} / ${files.length}...`);
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === 'string') resolve(reader.result);
+            else reject(new Error(`Failed to read image file "${file.name}".`));
+          };
+          reader.onerror = () => reject(new Error(`Failed to read image file "${file.name}".`));
+          reader.readAsDataURL(file);
+        });
+        const res = await api.adminUploadArtworkImage({
+          fileName: file.name,
+          mimeType: file.type,
+          base64Data: dataUrl,
+        });
+        uploadedUrls.push(res.imageUrl);
+      }
+      setArtForm((prev) => ({
+        ...prev,
+        images: [...prev.images.filter((u) => u.trim() !== ''), ...uploadedUrls],
+      }));
+      setCmsFeedback(
+        `${uploadedUrls.length} product ${uploadedUrls.length === 1 ? 'photo' : 'photos'} uploaded. Click Save Artwork to publish.`
+      );
+    } catch (err) {
+      if (uploadedUrls.length > 0) {
+        setArtForm((prev) => ({
+          ...prev,
+          images: [...prev.images.filter((u) => u.trim() !== ''), ...uploadedUrls],
+        }));
+      }
+      setCmsError(err instanceof Error ? err.message : 'Failed to upload product photos.');
+    } finally {
+      setArtworkImgsUploading(false);
+      setArtworkUploadProgress('');
+      e.target.value = '';
+    }
+  };
+
   const handleSaveArtwork = async (e: React.FormEvent) => {
     e.preventDefault();
     setCmsError('');
     try {
       const cleanedImages = artForm.images.map((u) => u.trim()).filter(Boolean);
+      const fallbackPreview = artForm.previewImageUrl.trim();
+      const finalImages =
+        cleanedImages.length > 0
+          ? cleanedImages
+          : fallbackPreview
+            ? [fallbackPreview]
+            : [];
+
+      if (finalImages.length === 0) {
+        setCmsError('Please upload at least one product photo in Gallery Photos before saving.');
+        return;
+      }
+
       const payload = {
         accessionNumber: artForm.accessionNumber.trim(),
         title: artForm.title,
@@ -425,7 +491,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
         priceIdr: artForm.priceIdr,
         saleMode: artForm.saleMode,
         status: artForm.status,
-        images: cleanedImages.length > 0 ? cleanedImages : ['/gallery/featured.jpeg'],
+        images: finalImages,
         story: artForm.story,
         provenance: artForm.provenance.filter(
           (p) => p.year.trim() || p.event.trim() || p.holder.trim()
@@ -1534,53 +1600,167 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                       </div>
 
                       {/* Section 2: Gallery Photos */}
-                      <div className="space-y-2 border-t border-stone-200 pt-4">
-                        <div className="flex items-center justify-between">
-                          <label className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-                            Gallery Photos (Primary & Detail Angles)
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setArtForm({ ...artForm, images: [...artForm.images, ''] })
-                            }
-                            className="text-[#1E3A8A] font-medium hover:underline inline-flex items-center gap-1"
-                          >
-                            <Plus className="w-3.5 h-3.5" /> Add Photo URL
-                          </button>
-                        </div>
-                        <div className="space-y-2">
-                          {artForm.images.map((url, idx) => (
-                            <div key={idx} className="flex items-center gap-2">
-                              <span className="text-stone-400 w-16 shrink-0">
-                                {idx === 0 ? 'Primary' : `Photo ${idx + 1}`}
-                              </span>
+                      <div className="space-y-3 border-t border-stone-200 pt-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <label className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                              Product Gallery Photos (Primary & Detail Angles)
+                            </label>
+                            <p className="text-[11px] text-stone-500 mt-0.5">
+                              Upload one or multiple photos (JPG, PNG, WEBP). Photo #1 is used as the catalog cover.
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex items-center gap-1.5 bg-[#1E3A8A] text-white px-3 py-1.5 text-xs font-medium cursor-pointer hover:bg-blue-900">
+                              <ImagePlus className="w-3.5 h-3.5" />
+                              {artworkImgsUploading
+                                ? artworkUploadProgress || 'Uploading...'
+                                : 'Upload Product Photos (Multiple)'}
                               <input
-                                type="text"
-                                value={url}
-                                onChange={(e) => {
-                                  const next = [...artForm.images];
-                                  next[idx] = e.target.value;
-                                  setArtForm({ ...artForm, images: next });
-                                }}
-                                placeholder="/gallery/artwork.jpeg or https://..."
-                                className="flex-1 border border-stone-300 bg-white px-3 py-2"
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp"
+                                multiple
+                                disabled={artworkImgsUploading}
+                                onChange={handleArtworkImagesUpload}
+                                className="hidden"
                               />
-                              {artForm.images.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const next = artForm.images.filter((_, i) => i !== idx);
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setArtForm({ ...artForm, images: [...artForm.images, ''] })
+                              }
+                              className="border border-stone-300 bg-white text-stone-700 hover:border-stone-900 px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1"
+                            >
+                              <Plus className="w-3.5 h-3.5" /> Add URL
+                            </button>
+                          </div>
+                        </div>
+
+                        {artForm.images.length === 0 ? (
+                          <label className="flex flex-col items-center justify-center border border-dashed border-stone-300 bg-white px-4 py-7 text-center cursor-pointer hover:border-[#1E3A8A] transition-colors">
+                            <Upload className="w-5 h-5 text-stone-400 mb-2" />
+                            <span className="text-xs font-medium text-stone-800">
+                              {artworkImgsUploading
+                                ? artworkUploadProgress || 'Uploading photos...'
+                                : 'Click to select and upload one or multiple product photos'}
+                            </span>
+                            <span className="text-[11px] text-stone-500 mt-1">
+                              Supports JPG, PNG, or WEBP up to 10 MB per photo
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp"
+                              multiple
+                              disabled={artworkImgsUploading}
+                              onChange={handleArtworkImagesUpload}
+                              className="hidden"
+                            />
+                          </label>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            {artForm.images.map((url, idx) => (
+                              <div
+                                key={`${idx}-${url.slice(0, 32)}`}
+                                className={`bg-white border p-2.5 space-y-2 ${
+                                  idx === 0 ? 'border-[#1E3A8A]' : 'border-stone-200'
+                                }`}
+                              >
+                                <div className="relative aspect-[4/3] bg-stone-100 overflow-hidden border border-stone-200 flex items-center justify-center">
+                                  {url.trim() ? (
+                                    <img
+                                      src={url}
+                                      alt={`Product angle ${idx + 1}`}
+                                      className="w-full h-full object-contain"
+                                    />
+                                  ) : (
+                                    <span className="text-[11px] text-stone-400">
+                                      Enter image URL below
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`absolute top-1.5 left-1.5 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+                                      idx === 0
+                                        ? 'bg-[#1E3A8A] text-white'
+                                        : 'bg-black/75 text-white'
+                                    }`}
+                                  >
+                                    {idx === 0 ? 'Primary Cover' : `Photo ${idx + 1}`}
+                                  </span>
+                                </div>
+
+                                <input
+                                  type="text"
+                                  value={url}
+                                  onChange={(e) => {
+                                    const next = [...artForm.images];
+                                    next[idx] = e.target.value;
                                     setArtForm({ ...artForm, images: next });
                                   }}
-                                  className="text-red-700 hover:underline px-2"
-                                >
-                                  Remove
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
+                                  placeholder="/api/media/... or https://..."
+                                  className="w-full border border-stone-300 bg-white px-2.5 py-1.5 text-[11px]"
+                                />
+
+                                <div className="flex items-center justify-between gap-1 text-[11px]">
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0}
+                                      title="Move left"
+                                      onClick={() => {
+                                        if (idx === 0) return;
+                                        const next = [...artForm.images];
+                                        [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                        setArtForm({ ...artForm, images: next });
+                                      }}
+                                      className="border border-stone-300 px-1.5 py-1 text-stone-700 disabled:opacity-30 hover:border-stone-900"
+                                    >
+                                      <ArrowLeft className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === artForm.images.length - 1}
+                                      title="Move right"
+                                      onClick={() => {
+                                        if (idx === artForm.images.length - 1) return;
+                                        const next = [...artForm.images];
+                                        [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                                        setArtForm({ ...artForm, images: next });
+                                      }}
+                                      className="border border-stone-300 px-1.5 py-1 text-stone-700 disabled:opacity-30 hover:border-stone-900"
+                                    >
+                                      <ArrowRight className="w-3 h-3" />
+                                    </button>
+                                    {idx > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const picked = artForm.images[idx];
+                                          const rest = artForm.images.filter((_, i) => i !== idx);
+                                          setArtForm({ ...artForm, images: [picked, ...rest] });
+                                        }}
+                                        className="border border-stone-300 px-2 py-1 text-[#1E3A8A] font-medium hover:border-[#1E3A8A]"
+                                      >
+                                        Make Primary
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const next = artForm.images.filter((_, i) => i !== idx);
+                                      setArtForm({ ...artForm, images: next });
+                                    }}
+                                    className="text-red-700 hover:underline px-1.5 py-1 font-medium"
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       {/* Section 3: Story & Provenance History */}
@@ -1906,12 +2086,12 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
 
                         <div>
                           <label className="block text-stone-600 mb-1">
-                            Custom Preview Photo (Optional — Transparent PNG recommended for Sculptures / Bags / Objects)
+                            Optional Room / Pedestal Cutout Photo (For Wall/Pedestal Preview Only — leave blank to use Primary Gallery Photo #1)
                           </label>
                           <div className="flex flex-wrap items-center gap-3 bg-white border border-stone-300 px-3 py-2.5">
                             <label className="inline-flex items-center gap-1.5 bg-[#1E3A8A] text-white px-3 py-1.5 text-xs font-medium cursor-pointer hover:bg-blue-900">
                               <Upload className="w-3.5 h-3.5" />
-                              {previewImgUploading ? 'Uploading...' : 'Upload Transparent PNG / Preview Photo'}
+                              {previewImgUploading ? 'Uploading...' : 'Upload Transparent PNG / Cutout'}
                               <input
                                 type="file"
                                 accept="image/png,image/webp,image/jpeg"
@@ -1938,7 +2118,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                                   />
                                 </div>
                                 <span className="text-emerald-800 font-medium">
-                                  Custom preview image active
+                                  Custom preview cutout active
                                 </span>
                                 <button
                                   type="button"
@@ -1955,7 +2135,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               </div>
                             ) : (
                               <span className="text-stone-500">
-                                If left blank, preview uses the main gallery image.
+                                Left blank — room preview automatically uses Product Gallery Photo #1.
                               </span>
                             )}
                           </div>
@@ -2046,6 +2226,12 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                           </div>
                         </div>
                       </div>
+
+                      {cmsError && (
+                        <div className="bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-800">
+                          {cmsError}
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-stone-200">
                         <label className="flex items-center gap-2 font-medium text-stone-800 cursor-pointer">

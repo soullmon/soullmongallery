@@ -388,6 +388,13 @@ export const api = {
       tokenMode: 'admin',
     }),
 
+  adminUploadArtworkImage: (payload: { fileName: string; mimeType: string; base64Data: string }) =>
+    apiRequest<{ imageUrl: string }>('/api/admin/upload-artwork-image', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
   adminCreateAuction: (payload: Record<string, unknown>) =>
     apiRequest<{ auction: AuctionSession }>('/api/admin/auctions', {
       method: 'POST',

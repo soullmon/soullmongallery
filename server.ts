@@ -98,7 +98,7 @@ const app = express();
 app.set('trust proxy', true);
 app.use(
   express.json({
-    limit: '15mb',
+    limit: '20mb',
     verify: (req, _res, buf) => {
       (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
     },
@@ -1565,7 +1565,14 @@ app.post('/api/admin/artworks', requireAdmin('catalog'), async (req: Authenticat
   const images = imagesRaw
     .map((u: unknown) => sanitizeImageOrDocUrl(u))
     .filter(Boolean);
-  if (images.length === 0) images.push('/gallery/featured.jpeg');
+  const cleanPreviewImage = sanitizeImageOrDocUrl(body.previewImageUrl);
+  if (images.length === 0 && cleanPreviewImage) {
+    images.push(cleanPreviewImage);
+  }
+  if (images.length === 0) {
+    res.status(400).json({ error: 'Please upload or provide at least one artwork image.' });
+    return;
+  }
 
   const id = `art-${crypto.randomBytes(4).toString('hex')}`;
   const nowIso = new Date().toISOString();
@@ -1655,6 +1662,15 @@ app.put('/api/admin/artworks/:id', requireAdmin('catalog'), async (req: Authenti
   }
 
   const body = req.body || {};
+  let nextValidImages: string[] | null = null;
+  if (Array.isArray(body.images)) {
+    const validImages = body.images.map((u: unknown) => sanitizeImageOrDocUrl(u)).filter(Boolean);
+    if (validImages.length === 0) {
+      res.status(400).json({ error: 'Please keep or upload at least one artwork image.' });
+      return;
+    }
+    nextValidImages = validImages;
+  }
   if (body.accessionNumber !== undefined) {
     const cleanAcc = sanitizeText(body.accessionNumber, 40);
     if (cleanAcc) artwork.accessionNumber = cleanAcc;
@@ -1699,9 +1715,8 @@ app.put('/api/admin/artworks/:id', requireAdmin('catalog'), async (req: Authenti
     const d = Math.max(1, Number(body.depthCm) || artwork.dimensions.depthCm);
     artwork.dimensions = { widthCm: w, heightCm: h, depthCm: d, label: `${w} × ${h} × ${d} cm` };
   }
-  if (Array.isArray(body.images)) {
-    const valid = body.images.map((u: unknown) => sanitizeImageOrDocUrl(u)).filter(Boolean);
-    if (valid.length > 0) artwork.images = valid;
+  if (nextValidImages) {
+    artwork.images = nextValidImages;
   }
   if (
     body.coaNotes !== undefined ||
@@ -2219,89 +2234,105 @@ app.get('/api/coa-doc/:filename', (req, res) => {
   res.sendFile(resolved);
 });
 
+async function handleValidatedMediaUpload(
+  req: AuthenticatedRequest,
+  res: express.Response,
+  prefix: 'preview' | 'artwork'
+) {
+  const mimeTypeRaw = sanitizeText(req.body?.mimeType, 80).toLowerCase();
+  const base64Input = typeof req.body?.base64Data === 'string' ? req.body.base64Data.trim() : '';
+  const rawBase64 = base64Input.includes(',') ? base64Input.split(',')[1] || '' : base64Input;
+
+  const allowedTypes: Record<string, { ext: string; magic: (buf: Buffer) => boolean }> = {
+    'image/png': {
+      ext: 'png',
+      magic: (buf) =>
+        buf.length >= 8 &&
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47,
+    },
+    'image/webp': {
+      ext: 'webp',
+      magic: (buf) =>
+        buf.length >= 12 &&
+        buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buf.subarray(8, 12).toString('ascii') === 'WEBP',
+    },
+    'image/jpeg': {
+      ext: 'jpg',
+      magic: (buf) => buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff,
+    },
+    'image/jpg': {
+      ext: 'jpg',
+      magic: (buf) => buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff,
+    },
+  };
+
+  const rule = allowedTypes[mimeTypeRaw];
+  if (!rule) {
+    res.status(400).json({ error: 'Image must be PNG, WEBP, or JPG.' });
+    return;
+  }
+  if (!rawBase64) {
+    res.status(400).json({ error: 'Uploaded image file is empty.' });
+    return;
+  }
+
+  const buffer = Buffer.from(rawBase64, 'base64');
+  if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+    res.status(400).json({ error: 'Image file size limit is 10 MB.' });
+    return;
+  }
+  if (!rule.magic(buffer)) {
+    res.status(400).json({ error: 'File contents do not match the selected image format.' });
+    return;
+  }
+
+  const fileName = `${prefix}-${crypto.randomBytes(12).toString('hex')}.${rule.ext}`;
+  const targetPath = path.resolve(MEDIA_DIR, fileName);
+  if (!targetPath.startsWith(MEDIA_DIR + path.sep)) {
+    res.status(400).json({ error: 'Invalid file name.' });
+    return;
+  }
+
+  fs.writeFileSync(targetPath, buffer);
+
+  const db = loadDb();
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+    action: prefix === 'artwork' ? 'UPLOAD_ARTWORK_IMAGE' : 'UPLOAD_PREVIEW_IMAGE',
+    targetType: 'artwork',
+    targetId: fileName,
+    details: `Uploaded ${prefix} photo (${rule.ext.toUpperCase()}, ${(buffer.length / 1024).toFixed(1)} KB).`,
+  });
+  await saveDb();
+
+  res.json({ imageUrl: `/api/media/${fileName}` });
+}
+
 app.post(
   '/api/admin/upload-preview-image',
   requireAdmin('catalog'),
   async (req: AuthenticatedRequest, res) => {
-    const mimeTypeRaw = sanitizeText(req.body?.mimeType, 80).toLowerCase();
-    const base64Input = typeof req.body?.base64Data === 'string' ? req.body.base64Data.trim() : '';
-    const rawBase64 = base64Input.includes(',') ? base64Input.split(',')[1] || '' : base64Input;
+    await handleValidatedMediaUpload(req, res, 'preview');
+  }
+);
 
-    const allowedTypes: Record<string, { ext: string; magic: (buf: Buffer) => boolean }> = {
-      'image/png': {
-        ext: 'png',
-        magic: (buf) =>
-          buf.length >= 8 &&
-          buf[0] === 0x89 &&
-          buf[1] === 0x50 &&
-          buf[2] === 0x4e &&
-          buf[3] === 0x47,
-      },
-      'image/webp': {
-        ext: 'webp',
-        magic: (buf) =>
-          buf.length >= 12 &&
-          buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
-          buf.subarray(8, 12).toString('ascii') === 'WEBP',
-      },
-      'image/jpeg': {
-        ext: 'jpg',
-        magic: (buf) => buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff,
-      },
-      'image/jpg': {
-        ext: 'jpg',
-        magic: (buf) => buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff,
-      },
-    };
-
-    const rule = allowedTypes[mimeTypeRaw];
-    if (!rule) {
-      res.status(400).json({ error: 'Preview photo must be transparent PNG, WEBP, or JPG.' });
-      return;
-    }
-    if (!rawBase64) {
-      res.status(400).json({ error: 'Preview photo file is empty.' });
-      return;
-    }
-
-    const buffer = Buffer.from(rawBase64, 'base64');
-    if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
-      res.status(400).json({ error: 'Preview photo file size limit is 10 MB.' });
-      return;
-    }
-    if (!rule.magic(buffer)) {
-      res.status(400).json({ error: 'File contents do not match the selected image format.' });
-      return;
-    }
-
-    const fileName = `preview-${crypto.randomBytes(12).toString('hex')}.${rule.ext}`;
-    const targetPath = path.resolve(MEDIA_DIR, fileName);
-    if (!targetPath.startsWith(MEDIA_DIR + path.sep)) {
-      res.status(400).json({ error: 'Invalid file name.' });
-      return;
-    }
-
-    fs.writeFileSync(targetPath, buffer);
-
-    const db = loadDb();
-    addAuditLog(db, {
-      actorId: req.user!.id,
-      actorName: req.user!.name,
-      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
-      action: 'UPLOAD_PREVIEW_IMAGE',
-      targetType: 'artwork',
-      targetId: fileName,
-      details: `Uploaded custom preview photo (${rule.ext.toUpperCase()}, ${(buffer.length / 1024).toFixed(1)} KB).`,
-    });
-    await saveDb();
-
-    res.json({ imageUrl: `/api/media/${fileName}` });
+app.post(
+  '/api/admin/upload-artwork-image',
+  requireAdmin('catalog'),
+  async (req: AuthenticatedRequest, res) => {
+    await handleValidatedMediaUpload(req, res, 'artwork');
   }
 );
 
 app.get('/api/media/:filename', (req, res) => {
   const filename = String(req.params.filename || '');
-  const match = /^preview-[a-f0-9]+\.(png|jpe?g|webp)$/i.exec(filename);
+  const match = /^(preview|artwork)-[a-f0-9]+\.(png|jpe?g|webp)$/i.exec(filename);
   if (!match) {
     res.status(404).send('Image not found.');
     return;
