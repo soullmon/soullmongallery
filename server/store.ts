@@ -115,12 +115,12 @@ function createSeedDatabase(): GalleryDatabase {
       edition: 'Unique Work (1/1)',
       priceIdr: 28500000,
       saleMode: 'both',
-      status: 'in_auction',
+      status: 'available',
       images: ['/gallery/featured.jpeg', '/gallery/featured2.jpeg'],
       story:
-        'Inspired by the dying embers of a coastal bonfire along southern Java slowly dissolving into nocturnal blue mist. Layered palette knife strokes build thick impasto textures that catch ambient room light.',
+        'Inspired by the dying embers of a coastal bonfire along Northern Java slowly dissolving into nocturnal blue mist. Layered palette knife strokes build thick impasto textures that catch ambient room light.',
       provenance: [
-        { year: '2023', event: 'Completed at Soullmon Studio, South Jakarta', holder: 'Soullmon Studio' },
+        { year: '2023', event: 'Completed at Soullmon Studio', holder: 'Soullmon Studio' },
         { year: '2024', event: 'Selected Exhibition "Layers of Light", Kemang Art Space', holder: 'Soullmon Studio' },
         { year: '2026', event: 'Released for This Season’s Curated Auction', holder: 'soullmongallery' },
       ],
@@ -148,8 +148,8 @@ function createSeedDatabase(): GalleryDatabase {
       condition: 'Mint — Includes Archival Wooden Box',
       edition: 'Limited Edition #02 / 05',
       priceIdr: 14500000,
-      saleMode: 'auction',
-      status: 'in_auction',
+      saleMode: 'both',
+      status: 'available',
       images: ['/gallery/sculpt1.jpeg'],
       story:
         'Collectible figurative sculpture blending serene geometric forms with hand-layered matte acrylic pigments. Each edition bears unique hand-brushed surface detailing.',
@@ -277,8 +277,8 @@ function createSeedDatabase(): GalleryDatabase {
       condition: 'Mint — Studio Original',
       edition: 'Unique Work (1/1)',
       priceIdr: 22000000,
-      saleMode: 'auction',
-      status: 'upcoming',
+      saleMode: 'both',
+      status: 'available',
       images: ['/gallery/paint2.jpeg'],
       story:
         'Spontaneous charcoal gestures layered beneath translucent acrylic washes capturing the nocturnal pulse of the metropolis.',
@@ -331,150 +331,21 @@ function createSeedDatabase(): GalleryDatabase {
     },
   ];
 
-  const auctions: AuctionSession[] = [
-    {
-      id: 'auc-1',
-      artworkId: 'art-1',
-      title: 'Featured Lot Auction — Bonfire Fade Out',
-      status: 'active',
-      startTime: new Date(now - 2 * hour).toISOString(),
-      endTime: new Date(now + 12 * min).toISOString(),
-      originalEndTime: new Date(now + 12 * min).toISOString(),
-      openingBid: 18000000,
-      bidIncrement: 500000,
-      reservePrice: 20000000,
-      buyItNowPrice: 32000000,
-      buyItNowEnabled: true,
-      requireDeposit: true,
-      depositAmount: 2000000,
-      antiSnipeWindowSec: 120,
-      antiSnipeExtendSec: 120,
-      extensionsCount: 0,
-      currentBid: 21500000,
-      highestBidderId: 'seed-collector-1',
-      highestBidderAlias: 'Collector #A41',
-      bidCount: 4,
-      bids: [
-        {
-          id: 'bid-seed-4',
-          auctionId: 'auc-1',
-          bidderId: 'seed-collector-1',
-          bidderAlias: 'Collector #A41',
-          amount: 21500000,
-          isAutoBid: false,
-          createdAt: new Date(now - 14 * min).toISOString(),
-        },
-        {
-          id: 'bid-seed-3',
-          auctionId: 'auc-1',
-          bidderId: 'seed-collector-2',
-          bidderAlias: 'Collector #K18',
-          amount: 21000000,
-          isAutoBid: true,
-          createdAt: new Date(now - 22 * min).toISOString(),
-        },
-        {
-          id: 'bid-seed-2',
-          auctionId: 'auc-1',
-          bidderId: 'seed-collector-1',
-          bidderAlias: 'Collector #A41',
-          amount: 19500000,
-          isAutoBid: false,
-          createdAt: new Date(now - 45 * min).toISOString(),
-        },
-        {
-          id: 'bid-seed-1',
-          auctionId: 'auc-1',
-          bidderId: 'seed-collector-2',
-          bidderAlias: 'Collector #K18',
-          amount: 18000000,
-          isAutoBid: false,
-          createdAt: new Date(now - 70 * min).toISOString(),
-        },
-      ],
-    },
-    {
-      id: 'auc-2',
-      artworkId: 'art-2',
-      title: 'Collectible Auction — Silent Observer #02/05',
-      status: 'active',
-      startTime: new Date(now - 1 * hour).toISOString(),
-      endTime: new Date(now + 4 * hour).toISOString(),
-      originalEndTime: new Date(now + 4 * hour).toISOString(),
-      openingBid: 9000000,
-      bidIncrement: 250000,
-      reservePrice: 10000000,
-      buyItNowPrice: 16500000,
-      buyItNowEnabled: true,
-      requireDeposit: false,
-      depositAmount: 0,
-      antiSnipeWindowSec: 120,
-      antiSnipeExtendSec: 120,
-      extensionsCount: 0,
-      currentBid: 9750000,
-      highestBidderId: 'seed-collector-2',
-      highestBidderAlias: 'Collector #K18',
-      bidCount: 2,
-      bids: [
-        {
-          id: 'bid-seed-6',
-          auctionId: 'auc-2',
-          bidderId: 'seed-collector-2',
-          bidderAlias: 'Collector #K18',
-          amount: 9750000,
-          isAutoBid: false,
-          createdAt: new Date(now - 20 * min).toISOString(),
-        },
-        {
-          id: 'bid-seed-5',
-          auctionId: 'auc-2',
-          bidderId: 'seed-collector-3',
-          bidderAlias: 'Collector #R07',
-          amount: 9000000,
-          isAutoBid: false,
-          createdAt: new Date(now - 50 * min).toISOString(),
-        },
-      ],
-    },
-    {
-      id: 'auc-3',
-      artworkId: 'art-6',
-      title: 'Upcoming Auction — Nocturne Fragments',
-      status: 'scheduled',
-      startTime: new Date(now + 24 * hour).toISOString(),
-      endTime: new Date(now + 72 * hour).toISOString(),
-      originalEndTime: new Date(now + 72 * hour).toISOString(),
-      openingBid: 15000000,
-      bidIncrement: 500000,
-      reservePrice: 17000000,
-      buyItNowPrice: 25000000,
-      buyItNowEnabled: true,
-      requireDeposit: true,
-      depositAmount: 1500000,
-      antiSnipeWindowSec: 120,
-      antiSnipeExtendSec: 120,
-      extensionsCount: 0,
-      currentBid: 0,
-      highestBidderId: null,
-      highestBidderAlias: null,
-      bidCount: 0,
-      bids: [],
-    },
-  ];
+  const auctions: AuctionSession[] = [];
 
   const editorial: EditorialContent = {
-    heroTitle: 'ORIGINAL WORKS BY SOULLMON',
+    heroTitle: 'THE EYES OF SOULLMON',
     heroSubtitle:
       'A private curated platform for original paintings, collectible sculptures, and archival editions — available through direct acquisition and certified real-time auctions.',
     heroBannerImage: '/gallery/featured.jpeg',
     curatorialNote:
-      'Every work at soullmongallery originates from physical material exploration in our South Jakarta studio. From thick impasto oil canvases to hand-cast resin sculptures, each piece includes a serialized Certificate of Authenticity (COA) and full provenance archive.',
+      'Every work at soullmongallery originates from physical material exploration in our Jakarta studio. From thick impasto oil canvases to hand-cast resin sculptures, each piece includes a serialized Certificate of Authenticity (COA) and full provenance archive.',
     collectionStatement:
       'We pair transparent live bidding with anti-sniping protection and museum-grade wooden crating so every piece arrives safely in your private collection.',
     artistBio:
-      'Soullmon (b. 2001, West Java) is a contemporary visual artist based in South Jakarta. His practice explores the tension between organic expressive brushwork, raw tactile matter, and architectural spatial structure. Alongside linen canvas paintings, he produces limited-edition sculptures and natural-dyed textiles.',
+      'Soullmon (b. 2001, West Java) is a contemporary visual artist based in North Jakarta. His practice explores the tension between organic expressive brushwork, raw tactile matter, and architectural spatial structure. Alongside linen canvas paintings, he produces limited-edition sculptures and natural-dyed textiles.',
     artistOrigin: 'West Java, Indonesia (2001)',
-    artistResidence: 'South Jakarta, Indonesia',
+    artistResidence: 'North Jakarta, Indonesia',
     artistImage: '/profile.jpeg',
     auctionRules: [
       'Auction clocks are synchronized to the central server time. Bids placed within the final 2 minutes automatically extend the closing timer by 2 minutes (anti-sniping).',
@@ -494,7 +365,7 @@ function createSeedDatabase(): GalleryDatabase {
     woodenCrateBaseIdr: 250000,
     woodenCratePerM2Idr: 180000,
     insuranceRatePercent: 1.5,
-    pickupAddress: 'soullmongallery Studio, Jl. Kemang Timur No. 42, South Jakarta 12730',
+    pickupAddress: 'soullmongallery Studio, Jl. Kemang Timur No. 42, North Jakarta 12730',
     paymentMethods: [
       {
         id: 'va_bca',
@@ -526,19 +397,7 @@ function createSeedDatabase(): GalleryDatabase {
     roomWalls: DEFAULT_ROOM_WALLS.map((w) => ({ ...w })),
   };
 
-  const notifications: UserNotification[] = [
-    {
-      id: 'notif-1',
-      userId: 'all',
-      type: 'system',
-      title: 'Featured Auction Now Live',
-      message: 'Bidding for "Bonfire Fade Out" is currently live with anti-sniping protection and Buy It Now.',
-      artworkId: 'art-1',
-      auctionId: 'auc-1',
-      read: false,
-      createdAt: new Date(now - 30 * min).toISOString(),
-    },
-  ];
+  const notifications: UserNotification[] = [];
 
   const auditLogs: AuditLog[] = [
     {
@@ -549,7 +408,7 @@ function createSeedDatabase(): GalleryDatabase {
       action: 'INITIALIZE_CATALOG',
       targetType: 'system',
       targetId: 'seed',
-      details: 'Initialized catalog with 7 artworks and 3 curated auction sessions.',
+      details: 'Initialized catalog with 7 artworks.',
       createdAt: new Date(now - 2 * hour).toISOString(),
     },
   ];
@@ -747,6 +606,53 @@ function migrateIndonesianSeedToEnglish(db: GalleryDatabase): boolean {
     for (const art of db.artworks) {
       if (art.previewSettings?.defaultWallPreset === 'living_room') {
         art.previewSettings.defaultWallPreset = 'museum';
+      }
+    }
+    changed = true;
+  }
+
+  // 9. Remove legacy seeded synthetic auctions (auc-1, auc-2, auc-3) & any synthetic bidder records
+  const seedAuctionIds = new Set(['auc-1', 'auc-2', 'auc-3']);
+  const removedAuctionIds = new Set(
+    db.auctions.filter((a) => seedAuctionIds.has(a.id)).map((a) => a.id)
+  );
+  if (removedAuctionIds.size > 0) {
+    db.auctions = db.auctions.filter((a) => !removedAuctionIds.has(a.id));
+    for (const id of removedAuctionIds) {
+      if (db.autoBidLimits && db.autoBidLimits[id]) {
+        delete db.autoBidLimits[id];
+      }
+    }
+    db.orders = db.orders.filter(
+      (o) =>
+        !(o.auctionId && removedAuctionIds.has(o.auctionId)) &&
+        !o.buyerId.startsWith('seed-collector-')
+    );
+    db.deposits = db.deposits.filter(
+      (d) =>
+        !removedAuctionIds.has(d.auctionId) &&
+        !d.userId.startsWith('seed-collector-')
+    );
+    db.notifications = db.notifications.filter(
+      (n) =>
+        n.id !== 'notif-1' &&
+        !(n.auctionId && removedAuctionIds.has(n.auctionId))
+    );
+    for (const art of db.artworks) {
+      const hasRealAuction = db.auctions.some(
+        (a) =>
+          a.artworkId === art.id &&
+          (a.status === 'active' || a.status === 'scheduled' || a.status === 'paused')
+      );
+      if (!hasRealAuction && (art.status === 'in_auction' || art.status === 'upcoming')) {
+        art.status = 'available';
+        if (art.saleMode === 'auction') art.saleMode = 'both';
+      } else if (!hasRealAuction && art.id === 'art-1' && art.status === 'sold') {
+        const hasRealPaidOrder = db.orders.some((o) => o.artworkId === 'art-1');
+        if (!hasRealPaidOrder) {
+          art.status = 'available';
+          if (art.saleMode === 'auction') art.saleMode = 'both';
+        }
       }
     }
     changed = true;

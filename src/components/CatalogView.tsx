@@ -125,7 +125,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <div className="lg:col-span-7 flex flex-col justify-center space-y-3.5">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-[11px] uppercase tracking-widest text-stone-100">
-                <span>South Jakarta Studio Curation</span>
+                <span>Curation</span>
                 <span aria-hidden="true">·</span>
                 <span>{activeAuctionCount} Live Auctions</span>
               </div>

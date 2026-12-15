@@ -175,7 +175,7 @@ app.get('/api/bootstrap', (req, res) => {
       collectorName: order.buyerName,
       city:
         order.shippingMethod === 'self_pickup'
-          ? 'South Jakarta (Self-Pickup)'
+          ? 'North Jakarta (Self-Pickup)'
           : order.shippingDetails?.destinationCity || undefined,
       artworkId: order.artworkId,
       artworkTitle: art?.title || order.artworkTitle,
