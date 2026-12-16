@@ -69,22 +69,6 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
           <h1 className="font-serif-display uppercase text-2xl sm:text-3xl font-semibold text-stone-900 mt-1">
             Notifications, Deposits & Order History
           </h1>
-          <p className="text-xs text-stone-500 mt-2 leading-relaxed">
-            Orders & Acquisitions:{' '}
-            <a
-              href={`mailto:${settings?.orderEmail || 'order@soullmongallery.com'}`}
-              className="text-stone-800 hover:underline break-all"
-            >
-              {settings?.orderEmail || 'order@soullmongallery.com'}
-            </a>
-            {' · '}Client Services & Partnerships:{' '}
-            <a
-              href={`mailto:${settings?.studioEmail || 'studio@soullmongallery.com'}`}
-              className="text-stone-800 hover:underline break-all"
-            >
-              {settings?.studioEmail || 'studio@soullmongallery.com'}
-            </a>
-          </p>
         </div>
         {!user && (
           <button
