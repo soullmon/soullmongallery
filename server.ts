@@ -3317,12 +3317,37 @@ export class ErrorOverlay extends BaseHTMLElement {}
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir, { index: false }));
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        index: false,
+        immutable: true,
+        maxAge: '1y',
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            return;
+          }
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+        },
+      })
+    );
     app.use((req, res) => {
       const indexHtml = path.join(distDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
         const rawHtml = fs.readFileSync(indexHtml, 'utf8');
-        res.status(200).set({ 'Content-Type': 'text/html' }).send(injectDynamicOgHtml(rawHtml, req));
+        res
+          .status(200)
+          .set({
+            'Content-Type': 'text/html',
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+          })
+          .send(injectDynamicOgHtml(rawHtml, req));
       } else {
         res.status(404).send('Build not found');
       }
