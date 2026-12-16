@@ -57,16 +57,41 @@ export interface AdminOverviewResponse {
   serverTime: number;
 }
 
-// Keep auth tokens strictly in JS memory (never localStorage/sessionStorage)
-let adminTokenInMemory: string | null = null;
-let buyerTokenInMemory: string | null = null;
+const ADMIN_TOKEN_STORAGE_KEY = 'soullmon_admin_session';
+const BUYER_TOKEN_STORAGE_KEY = 'soullmon_buyer_session';
+
+const readStoredToken = (key: string): string | null => {
+  try {
+    const token = localStorage.getItem(key);
+    return token?.trim() || null;
+  } catch {
+    return null;
+  }
+};
+
+const storeToken = (key: string, token: string | null): void => {
+  try {
+    if (token) {
+      localStorage.setItem(key, token);
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // The session can still work in memory when browser storage is unavailable.
+  }
+};
+
+let adminTokenInMemory: string | null = readStoredToken(ADMIN_TOKEN_STORAGE_KEY);
+let buyerTokenInMemory: string | null = readStoredToken(BUYER_TOKEN_STORAGE_KEY);
 
 export function setAdminToken(token: string | null): void {
   adminTokenInMemory = token;
+  storeToken(ADMIN_TOKEN_STORAGE_KEY, token);
 }
 
 export function setBuyerToken(token: string | null): void {
   buyerTokenInMemory = token;
+  storeToken(BUYER_TOKEN_STORAGE_KEY, token);
 }
 
 export function getActiveToken(preferAdmin = false): string | null {

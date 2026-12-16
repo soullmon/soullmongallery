@@ -244,6 +244,9 @@ export const App: React.FC = () => {
       .then((res) => {
         if (res.user && res.user.role === 'buyer') {
           setBuyerUser(res.user);
+        } else {
+          setBuyerToken(null);
+          setBuyerUser(null);
         }
       })
       .catch(() => undefined);
@@ -750,6 +753,13 @@ export const App: React.FC = () => {
                 orders={myOrders}
                 notifications={myNotifications}
                 onRequireAuth={() => setAuthModalOpen(true)}
+                onSignOut={() => {
+                  setBuyerToken(null);
+                  setBuyerUser(null);
+                  setMyDeposits([]);
+                  setMyOrders([]);
+                  setMyNotifications([]);
+                }}
                 onMarkNotificationsRead={async () => {
                   await api.markNotificationsRead();
                   fetchBuyerOverview();

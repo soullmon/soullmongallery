@@ -235,6 +235,9 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
         if (res.user && (res.user.role === 'owner' || res.user.role === 'staff')) {
           setAdminUser(res.user);
           loadAdminOverview();
+        } else {
+          setAdminToken(null);
+          setAdminUser(null);
         }
       })
       .finally(() => setCheckingAuth(false));

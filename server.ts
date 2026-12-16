@@ -378,7 +378,25 @@ app.post('/api/shipping/calculate', (req, res) => {
 // --- Auth & Account Endpoints ---
 app.get('/api/auth/status', (req, res) => {
   const db = loadDb();
-  const user = extractBearerUser(req);
+  const tokenUser = extractBearerUser(req);
+  const account =
+    tokenUser &&
+    db.accounts.find(
+      (candidate) => candidate.id === tokenUser.id && candidate.role === tokenUser.role
+    );
+  const user =
+    tokenUser && tokenUser.role === 'buyer' && account
+      ? {
+          id: account.id,
+          name: account.name,
+          email: account.email,
+          alias: account.alias,
+          role: 'buyer' as const,
+          permissions: [] as AdminPermission[],
+        }
+      : tokenUser && tokenUser.role !== 'buyer'
+        ? tokenUser
+        : null;
   const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim());
   const hasOwnerAccount = db.accounts.some((a) => a.role === 'owner');
   res.json({
@@ -2592,7 +2610,7 @@ app.get('/api/media/:filename', (req, res) => {
     res.status(404).send('Image not found.');
     return;
   }
-  const ext = match[1].toLowerCase();
+  const ext = filename.split('.').pop()?.toLowerCase() || '';
   const mimeMap: Record<string, string> = {
     png: 'image/png',
     jpg: 'image/jpeg',

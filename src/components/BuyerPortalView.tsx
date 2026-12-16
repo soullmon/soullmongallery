@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, Award, PackageCheck, ShieldCheck, Printer, CheckCircle2 } from 'lucide-react';
+import { Bell, Award, PackageCheck, ShieldCheck, Printer, CheckCircle2, UserCircle, LogOut } from 'lucide-react';
 import { api } from '../api';
 import { formatDateTime } from '../assets';
 import { useCurrency } from '../currency';
@@ -22,6 +22,7 @@ interface BuyerPortalViewProps {
   orders: Order[];
   notifications: UserNotification[];
   onRequireAuth: () => void;
+  onSignOut: () => void;
   onMarkNotificationsRead: () => void;
   onSettleAuctionOrder: (order: Order, artwork: Artwork) => void;
 }
@@ -35,6 +36,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
   orders,
   notifications,
   onRequireAuth,
+  onSignOut,
   onMarkNotificationsRead,
   onSettleAuctionOrder,
 }) => {
@@ -102,6 +104,28 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* Left: Notifications & Bid Bond Deposits */}
           <div className="lg:col-span-5 space-y-6 sm:space-y-8">
+            <section className="bg-white border border-stone-200 p-4 sm:p-6">
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 shrink-0 rounded-full bg-[#1E3A8A] text-white flex items-center justify-center">
+                  <UserCircle className="w-7 h-7" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] uppercase tracking-widest text-stone-500">Collector Account</p>
+                  <h2 className="font-serif-display text-lg font-semibold text-stone-900 truncate">{user.name}</h2>
+                  {user.alias && <p className="text-xs text-stone-600 truncate">{user.alias}</p>}
+                  <p className="text-xs text-stone-500 truncate">{user.email}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="shrink-0 inline-flex items-center gap-1.5 border border-stone-300 px-3 py-2 text-xs font-medium text-stone-700 hover:border-red-700 hover:text-red-700"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign Out
+                </button>
+              </div>
+            </section>
+
             <section className="bg-white border border-stone-200 p-4 sm:p-6 space-y-4">
               <div className="flex items-center justify-between border-b border-stone-200 pb-3">
                 <h2 className="font-semibold text-sm uppercase flex items-center gap-2 text-stone-900">

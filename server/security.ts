@@ -1,11 +1,34 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import type { Request, Response, NextFunction } from 'express';
 import type { AdminPermission, AuthSessionUser } from '../shared/types';
 
-const TOKEN_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+function getOrCreateTokenSecret(): string {
+  const configured = process.env.SESSION_SECRET?.trim();
+  if (configured && configured.length >= 16) return configured;
+
+  const dataDir = path.resolve(process.cwd(), 'data');
+  const secretPath = path.join(dataDir, 'session.secret');
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const existing = fs.readFileSync(secretPath, 'utf8').trim();
+    if (existing.length >= 32) return existing;
+  } catch {
+    // Fall through and create a secret for this process.
+  }
+
+  const generated = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(secretPath, generated, { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // An ephemeral secret is used only when the data directory is unavailable.
+  }
+  return generated;
+}
+
+const TOKEN_SECRET = getOrCreateTokenSecret();
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
