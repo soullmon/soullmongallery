@@ -166,6 +166,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   onCompleted,
 }) => {
   const { currency, formatPrice } = useCurrency();
+  const checkoutPaymentMethods = settings.paymentMethods.filter(
+    (method) => method.enabled && method.id !== 'wire_transfer'
+  );
   const [buyerName, setBuyerName] = useState(user?.name || '');
   const [buyerEmail, setBuyerEmail] = useState(user?.email || '');
   const [buyerPhone, setBuyerPhone] = useState('');
@@ -177,7 +180,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [pickupDate, setPickupDate] = useState('2026-12-15');
   const [pickupSlot, setPickupSlot] = useState('10:00 - 13:00 WIB');
   const [paymentMethod, setPaymentMethod] = useState(
-    settings.paymentMethods.find((p) => p.enabled)?.id || 'stripe_card'
+    checkoutPaymentMethods[0]?.id || 'stripe_card'
   );
   const [quote, setQuote] = useState<ShippingQuote | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -1015,31 +1018,29 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   Payment Gateway Method
                 </p>
                 <div className="space-y-2">
-                  {settings.paymentMethods
-                    .filter((m) => m.enabled)
-                    .map((pm) => (
-                      <label
-                        key={pm.id}
-                        className={`flex items-start gap-3 p-3 border cursor-pointer ${
-                          paymentMethod === pm.id
-                            ? 'border-[#1E3A8A] bg-blue-50/30'
-                            : 'border-stone-200'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="paymentMethod"
-                          value={pm.id}
-                          checked={paymentMethod === pm.id}
-                          onChange={() => setPaymentMethod(pm.id)}
-                          className="mt-1 accent-[#1E3A8A]"
-                        />
-                        <div>
-                          <div className="text-sm font-medium text-stone-900">{pm.label}</div>
-                          <div className="text-xs text-stone-500">{pm.instructions}</div>
-                        </div>
-                      </label>
-                    ))}
+                  {checkoutPaymentMethods.map((pm) => (
+                    <label
+                      key={pm.id}
+                      className={`flex items-start gap-3 p-3 border cursor-pointer ${
+                        paymentMethod === pm.id
+                          ? 'border-[#1E3A8A] bg-blue-50/30'
+                          : 'border-stone-200'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="paymentMethod"
+                        value={pm.id}
+                        checked={paymentMethod === pm.id}
+                        onChange={() => setPaymentMethod(pm.id)}
+                        className="mt-1 accent-[#1E3A8A]"
+                      />
+                      <div>
+                        <div className="text-sm font-medium text-stone-900">{pm.label}</div>
+                        <div className="text-xs text-stone-500">{pm.instructions}</div>
+                      </div>
+                    </label>
+                  ))}
                 </div>
               </div>
             </div>
