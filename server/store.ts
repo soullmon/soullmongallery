@@ -74,6 +74,7 @@ export interface StoredAccount {
   email: string;
   alias: string;
   role: 'owner' | 'staff' | 'buyer';
+  cmsRole?: 'manager' | 'curator';
   permissions: AdminPermission[];
   passwordHash: string;
   emailVerified?: boolean;

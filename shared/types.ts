@@ -304,6 +304,7 @@ export interface StaffAccount {
   name: string;
   email: string;
   role: 'owner' | 'staff';
+  cmsRole?: 'manager' | 'curator';
   permissions: AdminPermission[];
   createdAt: string;
 }

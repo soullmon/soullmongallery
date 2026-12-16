@@ -250,3 +250,29 @@ export async function sendTestEmail(
     replyTo: orderEmail,
   });
 }
+
+export async function sendCustomAccountEmail(params: {
+  recipientEmail: string;
+  subject: string;
+  message: string;
+  settings: SystemSettings;
+}): Promise<EmailSendResult> {
+  const orderEmail = params.settings.orderEmail || 'order@soullmongallery.com';
+  const domain = params.settings.galleryDomain || 'soullmongallery.com';
+  const cleanMessage = String(params.message || '').trim();
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#1c1917;">
+      <p style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#78716c;">soullmongallery · ${escapeHtml(domain)}</p>
+      <h2 style="margin-bottom:16px;">${escapeHtml(params.subject)}</h2>
+      <div style="line-height:1.7;white-space:pre-wrap;">${escapeHtml(cleanMessage)}</div>
+      <p style="margin-top:24px;font-size:12px;color:#78716c;">Reply to: ${escapeHtml(orderEmail)}</p>
+    </div>
+  `;
+  return sendGalleryMail({
+    to: params.recipientEmail,
+    subject: params.subject,
+    html,
+    text: `${params.subject}\n\n${cleanMessage}`,
+    replyTo: orderEmail,
+  });
+}

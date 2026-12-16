@@ -522,6 +522,7 @@ export const api = {
     email: string;
     password: string;
     permissions: string[];
+    cmsRole?: 'manager' | 'curator';
   }) =>
     apiRequest<{ ok: boolean }>('/api/admin/staff', {
       method: 'POST',
@@ -535,9 +536,39 @@ export const api = {
       tokenMode: 'admin',
     }),
 
+  adminUpdateStaff: (
+    id: string,
+    payload: { name?: string; email?: string; password?: string; cmsRole: 'manager' | 'curator' }
+  ) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/staff/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
   adminDeleteBuyer: (id: string) =>
     apiRequest<{ ok: boolean }>(`/api/admin/buyers/${id}`, {
       method: 'DELETE',
       tokenMode: 'admin',
     }),
+
+  adminUpdateBuyer: (
+    id: string,
+    payload: { name?: string; alias?: string; emailVerified?: boolean; password?: string }
+  ) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/buyers/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminNotifyBuyer: (id: string, payload: { subject: string; message: string }) =>
+    apiRequest<{ ok: boolean; emailed: boolean; reason?: string }>(
+      `/api/admin/buyers/${id}/notification`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        tokenMode: 'admin',
+      }
+    ),
 };

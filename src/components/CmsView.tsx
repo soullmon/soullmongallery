@@ -188,7 +188,27 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
     name: '',
     email: '',
     password: '',
+    cmsRole: 'manager' as 'manager' | 'curator',
     permissions: ['catalog', 'orders'] as AdminPermission[],
+  });
+  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  const [staffEditDraft, setStaffEditDraft] = useState<{
+    name: string;
+    email: string;
+    password: string;
+    cmsRole: 'manager' | 'curator';
+  } | null>(null);
+  const [editingBuyerId, setEditingBuyerId] = useState<string | null>(null);
+  const [buyerEditDraft, setBuyerEditDraft] = useState<{
+    name: string;
+    alias: string;
+    password: string;
+    emailVerified: boolean;
+  } | null>(null);
+  const [notifyingBuyerId, setNotifyingBuyerId] = useState<string | null>(null);
+  const [buyerNotificationDraft, setBuyerNotificationDraft] = useState({
+    subject: '',
+    message: '',
   });
 
   // Tracking number input map per order
@@ -3656,6 +3676,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                           name: '',
                           email: '',
                           password: '',
+                          cmsRole: 'manager',
                           permissions: ['catalog', 'orders'],
                         });
                         notifyAction('Staff account added.');
@@ -3697,58 +3718,82 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                         className="w-full border border-stone-300 bg-white px-2.5 py-2"
                       />
                     </div>
+                    <div>
+                      <label className="block text-stone-600 mb-1">CMS Authority</label>
+                      <select
+                        value={staffForm.cmsRole}
+                        onChange={(e) =>
+                          setStaffForm({
+                            ...staffForm,
+                            cmsRole: e.target.value as 'manager' | 'curator',
+                          })
+                        }
+                        className="w-full border border-stone-300 bg-white px-2.5 py-2"
+                      >
+                        <option value="manager">Pengelola — catalog, auction, orders, settings</option>
+                        <option value="curator">Kurator — catalog, auction, editorial</option>
+                      </select>
+                    </div>
                     <button
                       type="submit"
                       className="bg-[#1E3A8A] text-white px-4 py-2 font-semibold uppercase tracking-wider"
                     >
                       Add Staff
                     </button>
-                    <div className="md:col-span-4 flex flex-wrap gap-4 pt-1">
-                      {(['catalog', 'auctions', 'editorial', 'orders', 'settings'] as const).map(
-                        (perm) => (
-                          <label key={perm} className="flex items-center gap-1.5">
-                            <input
-                              type="checkbox"
-                              checked={staffForm.permissions.includes(perm)}
-                              onChange={(e) => {
-                                const next = e.target.checked
-                                  ? [...staffForm.permissions, perm]
-                                  : staffForm.permissions.filter((p) => p !== perm);
-                                setStaffForm({ ...staffForm, permissions: next });
-                              }}
-                            />
-                            <span className="capitalize">{perm}</span>
-                          </label>
-                        )
-                      )}
+                    <div className="md:col-span-4 pt-1 text-[11px] text-stone-500">
+                      Pemilik tunggal memiliki akses penuh. Pengelola mengelola katalog, lelang, pesanan, dan pengaturan. Kurator mengelola katalog, lelang, dan konten editorial.
                     </div>
                   </form>
 
                   <div className="divide-y divide-stone-200 border border-stone-200">
                     {overview.staffAccounts.map((acc) => (
-                      <div key={acc.id} className="p-3 flex items-center justify-between gap-4">
-                        <div>
-                          <span className="font-semibold text-stone-900">{acc.name}</span> ·{' '}
-                          <span className="text-stone-600">{acc.email}</span>
-                          <span className="ml-2 uppercase text-[10px] font-semibold text-[#1E3A8A]">
-                            [{acc.role}]
-                          </span>
-                          <p className="text-[11px] text-stone-500 mt-0.5">
-                            Permissions: {acc.permissions.join(', ')}
-                          </p>
-                        </div>
-                        {acc.role === 'staff' && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await api.adminDeleteStaff(acc.id);
-                              notifyAction(`Staff access for ${acc.email} revoked.`);
+                      <div key={acc.id} className="p-3 space-y-3">
+                        {editingStaffId === acc.id && staffEditDraft ? (
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              try {
+                                await api.adminUpdateStaff(acc.id, staffEditDraft);
+                                setEditingStaffId(null);
+                                setStaffEditDraft(null);
+                                notifyAction(`CMS account ${staffEditDraft.email} updated.`);
+                              } catch (err) {
+                                setCmsError(err instanceof Error ? err.message : 'Failed to update staff account.');
+                              }
                             }}
-                            className="text-red-700 hover:text-red-900 p-1"
-                            aria-label={`Delete ${acc.name}`}
+                            className="grid grid-cols-1 md:grid-cols-5 gap-2"
                           >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                            <input value={staffEditDraft.name} onChange={(e) => setStaffEditDraft({ ...staffEditDraft, name: e.target.value })} className="border border-stone-300 px-2 py-1.5" placeholder="Name" />
+                            <input value={staffEditDraft.email} onChange={(e) => setStaffEditDraft({ ...staffEditDraft, email: e.target.value })} className="border border-stone-300 px-2 py-1.5" placeholder="Email" />
+                            <input type="password" value={staffEditDraft.password} onChange={(e) => setStaffEditDraft({ ...staffEditDraft, password: e.target.value })} className="border border-stone-300 px-2 py-1.5" placeholder="New password (optional)" />
+                            <select value={staffEditDraft.cmsRole} onChange={(e) => setStaffEditDraft({ ...staffEditDraft, cmsRole: e.target.value as 'manager' | 'curator' })} className="border border-stone-300 px-2 py-1.5">
+                              <option value="manager">Pengelola</option>
+                              <option value="curator">Kurator</option>
+                            </select>
+                            <div className="flex gap-2">
+                              <button type="submit" className="bg-[#1E3A8A] text-white px-3 py-1.5">Save</button>
+                              <button type="button" onClick={() => { setEditingStaffId(null); setStaffEditDraft(null); }} className="border border-stone-300 px-3 py-1.5">Cancel</button>
+                            </div>
+                          </form>
+                        ) : (
+                          <div className="flex items-center justify-between gap-4">
+                            <div>
+                              <span className="font-semibold text-stone-900">{acc.name}</span> ·{' '}
+                              <span className="text-stone-600">{acc.email}</span>
+                              <span className="ml-2 uppercase text-[10px] font-semibold text-[#1E3A8A]">
+                                [{acc.role === 'owner' ? 'Pemilik Tunggal' : acc.cmsRole === 'curator' ? 'Kurator' : 'Pengelola'}]
+                              </span>
+                              <p className="text-[11px] text-stone-500 mt-0.5">
+                                Permissions: {acc.permissions.join(', ')}
+                              </p>
+                            </div>
+                            {acc.role === 'staff' && (
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button type="button" onClick={() => { setEditingStaffId(acc.id); setStaffEditDraft({ name: acc.name, email: acc.email, password: '', cmsRole: acc.cmsRole === 'curator' ? 'curator' : 'manager' }); }} className="border border-stone-300 px-2 py-1 hover:border-stone-900">Edit</button>
+                                <button type="button" onClick={async () => { await api.adminDeleteStaff(acc.id); notifyAction(`Staff access for ${acc.email} revoked.`); }} className="text-red-700 hover:text-red-900 p-1" aria-label={`Delete ${acc.name}`}><Trash2 className="w-4 h-4" /></button>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
                     ))}
@@ -3775,37 +3820,76 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                   ) : (
                     <div className="divide-y divide-stone-200 border border-stone-200">
                       {overview.buyerAccounts.map((acc) => (
-                        <div key={acc.id} className="p-3 flex items-center justify-between gap-4">
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-semibold text-stone-900">{acc.name}</span>
-                              <span className="text-stone-600">{acc.email}</span>
-                              <span
-                                className={`px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
-                                  acc.emailVerified
-                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
-                                }`}
-                              >
-                                {acc.emailVerified ? 'Email Verified' : 'Legacy / Unverified'}
-                              </span>
+                        <div key={acc.id} className="p-3 space-y-3">
+                          {editingBuyerId === acc.id && buyerEditDraft ? (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                try {
+                                  await api.adminUpdateBuyer(acc.id, buyerEditDraft);
+                                  setEditingBuyerId(null);
+                                  setBuyerEditDraft(null);
+                                  notifyAction(`Collector account ${acc.email} updated.`);
+                                } catch (err) {
+                                  setCmsError(err instanceof Error ? err.message : 'Failed to update collector account.');
+                                }
+                              }}
+                              className="grid grid-cols-1 md:grid-cols-5 gap-2"
+                            >
+                              <input value={buyerEditDraft.name} onChange={(e) => setBuyerEditDraft({ ...buyerEditDraft, name: e.target.value })} className="border border-stone-300 px-2 py-1.5" placeholder="Name" />
+                              <input value={buyerEditDraft.alias} onChange={(e) => setBuyerEditDraft({ ...buyerEditDraft, alias: e.target.value })} className="border border-stone-300 px-2 py-1.5" placeholder="Bidder alias" />
+                              <input type="password" value={buyerEditDraft.password} onChange={(e) => setBuyerEditDraft({ ...buyerEditDraft, password: e.target.value })} className="border border-stone-300 px-2 py-1.5" placeholder="Reset password" />
+                              <label className="flex items-center gap-2 border border-stone-300 px-2 py-1.5">
+                                <input type="checkbox" checked={buyerEditDraft.emailVerified} onChange={(e) => setBuyerEditDraft({ ...buyerEditDraft, emailVerified: e.target.checked })} />
+                                Email verified
+                              </label>
+                              <div className="flex gap-2">
+                                <button type="submit" className="bg-[#1E3A8A] text-white px-3 py-1.5">Save</button>
+                                <button type="button" onClick={() => { setEditingBuyerId(null); setBuyerEditDraft(null); }} className="border border-stone-300 px-3 py-1.5">Cancel</button>
+                              </div>
+                            </form>
+                          ) : (
+                            <div className="flex items-center justify-between gap-4">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-semibold text-stone-900">{acc.name}</span>
+                                  <span className="text-stone-600">{acc.email}</span>
+                                  <span className={`px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${acc.emailVerified ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
+                                    {acc.emailVerified ? 'Email Verified' : 'Legacy / Unverified'}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-stone-500 mt-0.5">Kolektor: {acc.alias} · Registered {formatDateTime(acc.createdAt)}</p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button type="button" onClick={() => { setEditingBuyerId(acc.id); setBuyerEditDraft({ name: acc.name, alias: acc.alias, password: '', emailVerified: acc.emailVerified }); }} className="border border-stone-300 px-2 py-1 hover:border-stone-900">Edit</button>
+                                <button type="button" onClick={() => { setNotifyingBuyerId(acc.id); setBuyerNotificationDraft({ subject: '', message: '' }); }} className="border border-stone-300 px-2 py-1 text-[#1E3A8A] hover:border-[#1E3A8A]">Email</button>
+                                <button type="button" onClick={async () => { await api.adminDeleteBuyer(acc.id); notifyAction(`Collector account ${acc.email} removed.`); }} className="text-red-700 hover:text-red-900 p-1" aria-label={`Remove collector ${acc.email}`} title="Delete collector account"><Trash2 className="w-4 h-4" /></button>
+                              </div>
                             </div>
-                            <p className="text-[11px] text-stone-500 mt-0.5">
-                              Bidder Alias: {acc.alias} · Registered {formatDateTime(acc.createdAt)}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await api.adminDeleteBuyer(acc.id);
-                              notifyAction(`Collector account ${acc.email} removed.`);
-                            }}
-                            className="text-red-700 hover:text-red-900 p-1 shrink-0"
-                            aria-label={`Remove collector ${acc.email}`}
-                            title="Delete collector account"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          )}
+                          {notifyingBuyerId === acc.id && (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                try {
+                                  const res = await api.adminNotifyBuyer(acc.id, buyerNotificationDraft);
+                                  setNotifyingBuyerId(null);
+                                  setBuyerNotificationDraft({ subject: '', message: '' });
+                                  notifyAction(res.emailed ? `Notification email sent to ${acc.email}.` : `Portal notification created for ${acc.email}; email delivery unavailable.`);
+                                } catch (err) {
+                                  setCmsError(err instanceof Error ? err.message : 'Failed to send collector notification.');
+                                }
+                              }}
+                              className="grid grid-cols-1 md:grid-cols-12 gap-2 bg-[#FBF9F5] border border-stone-200 p-3"
+                            >
+                              <input value={buyerNotificationDraft.subject} onChange={(e) => setBuyerNotificationDraft({ ...buyerNotificationDraft, subject: e.target.value })} className="md:col-span-4 border border-stone-300 px-2 py-1.5" placeholder="Email subject" required />
+                              <textarea value={buyerNotificationDraft.message} onChange={(e) => setBuyerNotificationDraft({ ...buyerNotificationDraft, message: e.target.value })} className="md:col-span-6 border border-stone-300 px-2 py-1.5" rows={3} placeholder="Notification message" required />
+                              <div className="md:col-span-2 flex gap-2">
+                                <button type="submit" className="bg-[#1E3A8A] text-white px-3 py-1.5">Send</button>
+                                <button type="button" onClick={() => setNotifyingBuyerId(null)} className="border border-stone-300 px-3 py-1.5">Cancel</button>
+                              </div>
+                            </form>
+                          )}
                         </div>
                       ))}
                     </div>

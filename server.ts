@@ -47,6 +47,7 @@ import {
   verifyStripeWebhookSignature,
 } from './server/payments';
 import {
+  sendCustomAccountEmail,
   sendOrderConfirmationEmail,
   sendRegistrationOtpEmail,
   sendShippingTrackingEmail,
@@ -394,9 +395,18 @@ app.get('/api/auth/status', (req, res) => {
           role: 'buyer' as const,
           permissions: [] as AdminPermission[],
         }
-      : tokenUser && tokenUser.role !== 'buyer'
-        ? tokenUser
-        : null;
+      : tokenUser && account
+        ? {
+            id: account.id,
+            name: account.name,
+            email: account.email,
+            alias: account.alias,
+            role: account.role,
+            permissions: account.permissions,
+          }
+        : tokenUser && tokenUser.role !== 'buyer'
+          ? tokenUser
+          : null;
   const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim());
   const hasOwnerAccount = db.accounts.some((a) => a.role === 'owner');
   res.json({
@@ -1693,7 +1703,18 @@ app.get('/api/admin/overview', requireAdmin(), (_req, res) => {
     auditLogs: db.auditLogs,
     staffAccounts: db.accounts
       .filter((a) => a.role === 'owner' || a.role === 'staff')
-      .map(({ passwordHash: _pw, ...safe }) => safe),
+      .map(({ passwordHash: _pw, ...safe }) => ({
+        ...safe,
+        cmsRole:
+          safe.role === 'owner'
+            ? undefined
+            : (safe as { cmsRole?: 'manager' | 'curator' }).cmsRole ||
+              (Array.isArray(safe.permissions) &&
+              safe.permissions.length === 1 &&
+              safe.permissions.includes('catalog')
+                ? ('curator' as const)
+                : ('manager' as const)),
+      })),
     buyerAccounts: db.accounts
       .filter((a) => a.role === 'buyer')
       .map((a) => ({
@@ -3049,7 +3070,14 @@ app.post('/api/admin/staff', requireAdmin(), async (req: AuthenticatedRequest, r
   const name = sanitizeText(req.body?.name, 80);
   const email = sanitizeText(req.body?.email, 120).toLowerCase();
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
-  const permissions = Array.isArray(req.body?.permissions) ? req.body.permissions : ['catalog', 'orders'];
+  const cmsRole = req.body?.cmsRole === 'curator' ? 'curator' : 'manager';
+  const allowedPermissions: AdminPermission[] = ['catalog', 'auctions', 'editorial', 'orders', 'settings'];
+  const permissions = (cmsRole === 'curator'
+    ? ['catalog', 'auctions', 'editorial']
+    : ['catalog', 'auctions', 'orders', 'settings']
+  ).filter((permission): permission is AdminPermission =>
+    allowedPermissions.includes(permission as AdminPermission)
+  );
 
   if (!name || !email.includes('@') || password.length < 6) {
     res.status(400).json({ error: 'Name, valid email, and password (min. 6 characters) are required.' });
@@ -3065,8 +3093,9 @@ app.post('/api/admin/staff', requireAdmin(), async (req: AuthenticatedRequest, r
     id: staffId,
     name,
     email,
-    alias: 'Staff Curator',
+    alias: cmsRole === 'curator' ? 'Gallery Curator' : 'Gallery Manager',
     role: 'staff',
+    cmsRole,
     permissions,
     passwordHash: hashPassword(password),
     createdAt: new Date().toISOString(),
@@ -3110,6 +3139,152 @@ app.delete('/api/admin/staff/:id', requireAdmin(), async (req: AuthenticatedRequ
   });
   await saveDb();
   res.json({ ok: true });
+});
+
+app.put('/api/admin/staff/:id', requireAdmin(), async (req: AuthenticatedRequest, res) => {
+  if (req.user!.role !== 'owner') {
+    res.status(403).json({ error: 'Only the Owner can manage staff accounts.' });
+    return;
+  }
+  const db = loadDb();
+  const account = db.accounts.find((a) => a.id === req.params.id && a.role === 'staff');
+  if (!account) {
+    res.status(404).json({ error: 'Staff account not found.' });
+    return;
+  }
+
+  if (req.body?.name !== undefined) {
+    account.name = sanitizeText(req.body.name, 80) || account.name;
+  }
+  if (req.body?.email !== undefined) {
+    const email = sanitizeText(req.body.email, 120).toLowerCase();
+    if (!email.includes('@')) {
+      res.status(400).json({ error: 'A valid staff email is required.' });
+      return;
+    }
+    if (db.accounts.some((a) => a.id !== account.id && a.email === email)) {
+      res.status(409).json({ error: 'Email is already registered.' });
+      return;
+    }
+    account.email = email;
+  }
+  if (typeof req.body?.password === 'string' && req.body.password) {
+    if (req.body.password.length < 6) {
+      res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      return;
+    }
+    account.passwordHash = hashPassword(req.body.password);
+  }
+
+  const cmsRole = req.body?.cmsRole === 'curator' ? 'curator' : req.body?.cmsRole === 'manager' ? 'manager' : account.cmsRole || 'manager';
+  account.cmsRole = cmsRole;
+  account.permissions = cmsRole === 'curator'
+    ? ['catalog', 'auctions', 'editorial']
+    : ['catalog', 'auctions', 'orders', 'settings'];
+  account.alias = cmsRole === 'curator' ? 'Gallery Curator' : 'Gallery Manager';
+
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: 'owner',
+    action: 'UPDATE_STAFF',
+    targetType: 'account',
+    targetId: account.id,
+    details: `Updated staff account ${account.email} as ${cmsRole}.`,
+  });
+  await saveDb();
+  res.json({ ok: true, staff: account });
+});
+
+app.put('/api/admin/buyers/:id', requireAdmin(), async (req: AuthenticatedRequest, res) => {
+  if (req.user!.role !== 'owner') {
+    res.status(403).json({ error: 'Only the Owner can manage collector accounts.' });
+    return;
+  }
+  const db = loadDb();
+  const account = db.accounts.find((a) => a.id === req.params.id && a.role === 'buyer');
+  if (!account) {
+    res.status(404).json({ error: 'Collector account not found.' });
+    return;
+  }
+  if (req.body?.name !== undefined) {
+    account.name = sanitizeText(req.body.name, 80) || account.name;
+  }
+  if (req.body?.alias !== undefined) {
+    account.alias = sanitizeText(req.body.alias, 80) || account.alias;
+  }
+  if (typeof req.body?.emailVerified === 'boolean') {
+    account.emailVerified = req.body.emailVerified;
+  }
+  if (typeof req.body?.password === 'string' && req.body.password) {
+    if (req.body.password.length < 6) {
+      res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      return;
+    }
+    account.passwordHash = hashPassword(req.body.password);
+  }
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: 'owner',
+    action: 'UPDATE_BUYER',
+    targetType: 'account',
+    targetId: account.id,
+    details: `Updated collector account ${account.email}.`,
+  });
+  await saveDb();
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/buyers/:id/notification', requireAdmin(), async (req: AuthenticatedRequest, res) => {
+  if (req.user!.role !== 'owner') {
+    res.status(403).json({ error: 'Only the Owner can send collector notifications.' });
+    return;
+  }
+  const db = loadDb();
+  const account = db.accounts.find((a) => a.id === req.params.id && a.role === 'buyer');
+  if (!account) {
+    res.status(404).json({ error: 'Collector account not found.' });
+    return;
+  }
+  const subject = sanitizeText(req.body?.subject, 140);
+  const message = sanitizeText(req.body?.message, 4000);
+  if (!subject || !message) {
+    res.status(400).json({ error: 'Subject and message are required.' });
+    return;
+  }
+
+  createNotification(
+    db,
+    {
+      userId: account.id,
+      type: 'system',
+      title: subject,
+      message,
+    },
+    broadcastSse
+  );
+  const mailResult = await sendCustomAccountEmail({
+    recipientEmail: account.email,
+    subject,
+    message,
+    settings: db.settings,
+  });
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: 'owner',
+    action: 'NOTIFY_BUYER',
+    targetType: 'account',
+    targetId: account.id,
+    details: `Sent collector notification "${subject}" to ${account.email}.`,
+  });
+  await saveDb();
+  res.json({
+    ok: true,
+    emailed: mailResult.sent,
+    reason: mailResult.sent ? undefined : mailResult.reason,
+  });
 });
 
 app.delete('/api/admin/buyers/:id', requireAdmin(), async (req: AuthenticatedRequest, res) => {
