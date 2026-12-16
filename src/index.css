@@ -74,4 +74,21 @@
   .no-print {
     display: none !important;
   }
+  .checkout-modal-shell {
+    position: static !important;
+    width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+  .checkout-modal-shell > :not(.invoice-sheet) {
+    display: none !important;
+  }
+  .checkout-modal-shell .invoice-sheet {
+    width: 100% !important;
+    max-height: none !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
 }

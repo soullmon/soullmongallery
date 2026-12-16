@@ -503,6 +503,19 @@ export const api = {
       tokenMode: 'admin',
     }),
 
+  adminSendOrderPaymentInstructions: (
+    id: string,
+    payload: { subject?: string; message: string }
+  ) =>
+    apiRequest<{ ok: boolean; emailed: boolean; reason?: string }>(
+      `/api/admin/orders/${id}/payment-instructions`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        tokenMode: 'admin',
+      }
+    ),
+
   adminUpdateSettings: (payload: Partial<SystemSettings>) =>
     apiRequest<{ settings: SystemSettings }>('/api/admin/settings', {
       method: 'PUT',

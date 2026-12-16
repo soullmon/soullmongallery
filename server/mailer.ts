@@ -148,6 +148,47 @@ export async function sendOrderConfirmationEmail(
   });
 }
 
+export async function sendOrderPaymentInstructionEmail(params: {
+  order: Order;
+  subject?: string;
+  message: string;
+  settings: SystemSettings;
+}): Promise<EmailSendResult> {
+  const { order, settings } = params;
+  const orderEmail = settings.orderEmail || 'order@soullmongallery.com';
+  const domain = settings.galleryDomain || 'soullmongallery.com';
+  const subject =
+    params.subject ||
+    `Payment Instructions — ${order.orderCode} | soullmongallery`;
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#1c1917;line-height:1.6;">
+      <p style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#78716c;">soullmongallery · ${escapeHtml(domain)}</p>
+      <h2 style="margin:4px 0 12px;">Payment Instructions</h2>
+      <p>Dear ${escapeHtml(order.buyerName)},</p>
+      <div style="background:#fbf9f5;border:1px solid #e7e5e4;padding:14px;margin:16px 0;white-space:pre-wrap;">
+        ${escapeHtml(params.message)}
+      </div>
+      <table style="width:100%;border-collapse:collapse;margin:16px 0;">
+        <tr><td style="padding:8px 0;border-bottom:1px solid #e7e5e4;">Invoice / Order</td><td style="padding:8px 0;border-bottom:1px solid #e7e5e4;text-align:right;"><strong>${escapeHtml(order.orderCode)}</strong></td></tr>
+        <tr><td style="padding:8px 0;border-bottom:1px solid #e7e5e4;">Amount Due</td><td style="padding:8px 0;border-bottom:1px solid #e7e5e4;text-align:right;"><strong>${escapeHtml(formatMoneyPair(order.totalAmount, settings))}</strong></td></tr>
+        <tr><td style="padding:8px 0;">Payment Status</td><td style="padding:8px 0;text-align:right;"><strong>NOT PAID</strong></td></tr>
+      </table>
+      <p style="font-size:12px;color:#78716c;margin-top:24px;border-top:1px solid #e7e5e4;padding-top:12px;">
+        Please include <strong>${escapeHtml(order.orderCode)}</strong> and <strong>${escapeHtml(order.paymentGatewayRef)}</strong> in every payment confirmation.<br/>
+        Orders & shipping: <a href="mailto:${escapeHtml(orderEmail)}">${escapeHtml(orderEmail)}</a>
+      </p>
+    </div>
+  `;
+  const text = `${subject}\n\nDear ${order.buyerName},\n\n${params.message}\n\nInvoice: ${order.orderCode}\nAmount Due: ${formatMoneyPair(order.totalAmount, settings)}\nReference: ${order.paymentGatewayRef}\nStatus: NOT PAID\nOrders Support: ${orderEmail}`;
+  return sendGalleryMail({
+    to: order.buyerEmail,
+    subject,
+    html,
+    text,
+    replyTo: orderEmail,
+  });
+}
+
 export async function sendShippingTrackingEmail(
   order: Order,
   settings: SystemSettings

@@ -213,6 +213,9 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
 
   // Tracking number input map per order
   const [trackingInputs, setTrackingInputs] = useState<Record<string, string>>({});
+  const [paymentInstructionDrafts, setPaymentInstructionDrafts] = useState<
+    Record<string, { subject: string; message: string; open: boolean }>
+  >({});
 
   // Production readiness test email form
   const [testEmailTo, setTestEmailTo] = useState('we@soullmongallery.com');
@@ -3175,8 +3178,107 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                             >
                               Save Tracking
                             </button>
+                            {ord.paymentStatus !== 'paid' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPaymentInstructionDrafts((prev) => ({
+                                    ...prev,
+                                    [ord.id]: prev[ord.id]?.open
+                                      ? { ...prev[ord.id], open: false }
+                                      : {
+                                          subject: `Payment Instructions — ${ord.orderCode}`,
+                                          message: `Please complete payment for ${ord.artworkTitle}.\n\nInvoice: ${ord.orderCode}\nAmount due: ${formatPrice(ord.totalAmount)}\nReference: ${ord.paymentGatewayRef}\n\nPlease reply to ${settingsDraft?.orderEmail || 'order@soullmongallery.com'} with your transfer confirmation and reference.`,
+                                          open: true,
+                                        },
+                                  }));
+                                }}
+                                className="border border-[#1E3A8A] text-[#1E3A8A] px-3 py-1.5 font-medium"
+                              >
+                                Email Payment Instructions
+                              </button>
+                            )}
                           </div>
                         </div>
+                        {paymentInstructionDrafts[ord.id]?.open && (
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              const draft = paymentInstructionDrafts[ord.id];
+                              if (!draft?.message.trim()) return;
+                              try {
+                                const res = await api.adminSendOrderPaymentInstructions(ord.id, {
+                                  subject: draft.subject,
+                                  message: draft.message,
+                                });
+                                setPaymentInstructionDrafts((prev) => ({
+                                  ...prev,
+                                  [ord.id]: { ...draft, open: false },
+                                }));
+                                notifyAction(
+                                  res.emailed
+                                    ? `Payment instructions emailed to ${ord.buyerEmail}.`
+                                    : `Payment instructions created; email delivery unavailable.`
+                                );
+                              } catch (err) {
+                                setCmsError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Failed to send payment instructions.'
+                                );
+                              }
+                            }}
+                            className="grid grid-cols-1 md:grid-cols-12 gap-2 bg-[#FBF9F5] border border-stone-200 p-3"
+                          >
+                            <input
+                              value={paymentInstructionDrafts[ord.id]?.subject || ''}
+                              onChange={(e) =>
+                                setPaymentInstructionDrafts((prev) => ({
+                                  ...prev,
+                                  [ord.id]: {
+                                    ...prev[ord.id],
+                                    subject: e.target.value,
+                                  },
+                                }))
+                              }
+                              className="md:col-span-4 border border-stone-300 bg-white px-2.5 py-1.5"
+                              placeholder="Email subject"
+                              required
+                            />
+                            <textarea
+                              value={paymentInstructionDrafts[ord.id]?.message || ''}
+                              onChange={(e) =>
+                                setPaymentInstructionDrafts((prev) => ({
+                                  ...prev,
+                                  [ord.id]: {
+                                    ...prev[ord.id],
+                                    message: e.target.value,
+                                  },
+                                }))
+                              }
+                              className="md:col-span-6 border border-stone-300 bg-white px-2.5 py-1.5"
+                              rows={4}
+                              required
+                            />
+                            <div className="md:col-span-2 flex gap-2">
+                              <button type="submit" className="bg-[#1E3A8A] text-white px-3 py-1.5">
+                                Send Email
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPaymentInstructionDrafts((prev) => ({
+                                    ...prev,
+                                    [ord.id]: { ...prev[ord.id], open: false },
+                                  }))
+                                }
+                                className="border border-stone-300 px-3 py-1.5"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </form>
+                        )}
                       </div>
                     ))}
                   </div>

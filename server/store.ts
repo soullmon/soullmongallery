@@ -364,7 +364,7 @@ function createSeedDatabase(): GalleryDatabase {
   };
 
   const settings: SystemSettings = {
-    volumetricDivisor: 4000,
+    volumetricDivisor: 6000,
     ratePerKgIdr: 22000,
     woodenCrateBaseIdr: 250000,
     woodenCratePerM2Idr: 180000,

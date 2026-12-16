@@ -24,6 +24,107 @@ import type {
 } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
 
+async function downloadInvoicePdf(params: {
+  orders: Order[];
+  grandTotal: number;
+  formatPrice: (amountIdr: number) => string;
+  orderEmail: string;
+}) {
+  const { jsPDF } = await import('jspdf');
+  const { orders, grandTotal, formatPrice, orderEmail } = params;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const primary = orders[0];
+  if (!primary) return;
+
+  doc.setProperties({
+    title: `Invoice ${orders.map((order) => order.orderCode).join(', ')}`,
+    subject: 'soullmongallery acquisition invoice',
+    author: 'soullmongallery',
+  });
+
+  doc.setFont('times', 'bold');
+  doc.setFontSize(22);
+  doc.text('SOULLMON GALLERY', 20, 22);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text('INVOICE / TAGIHAN PEMBELIAN', 20, 29);
+
+  doc.setDrawColor(180);
+  doc.line(20, 34, 190, 34);
+  doc.setFontSize(10);
+  doc.text(`Invoice: ${orders.map((order) => order.orderCode).join(', ')}`, 20, 43);
+  doc.text(`Date: ${new Date(primary.createdAt).toLocaleDateString('id-ID')}`, 20, 49);
+  doc.text(`Reference: ${primary.paymentGatewayRef}`, 20, 55);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('BILL TO', 20, 67);
+  doc.setFont('helvetica', 'normal');
+  doc.text(primary.buyerName, 20, 73);
+  doc.text(primary.buyerEmail, 20, 79);
+  doc.text(primary.buyerPhone || '-', 20, 85);
+
+  let y = 97;
+  doc.setFillColor(245, 245, 244);
+  doc.rect(20, y - 6, 170, 9, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.text('Artwork', 22, y);
+  doc.text('Amount', 188, y, { align: 'right' });
+  y += 12;
+  doc.setFont('helvetica', 'normal');
+
+  orders.forEach((order) => {
+    doc.text(order.artworkTitle.slice(0, 48), 22, y);
+    doc.text(formatPrice(order.itemPrice), 188, y, { align: 'right' });
+    y += 6;
+    doc.setFontSize(8);
+    doc.setTextColor(100);
+    doc.text(order.orderCode, 22, y);
+    doc.setTextColor(28);
+    doc.setFontSize(10);
+    y += 8;
+  });
+
+  const shipping = primary.shippingDetails;
+  doc.line(20, y, 190, y);
+  y += 8;
+  doc.text(
+    primary.shippingMethod === 'self_pickup'
+      ? 'Self-Pickup'
+      : `Shipping - ${shipping.destinationCity}`,
+    22,
+    y
+  );
+  doc.text(formatPrice(shipping.baseShippingCost), 188, y, { align: 'right' });
+  y += 7;
+  doc.text('Wooden Crate', 22, y);
+  doc.text(formatPrice(shipping.woodenCrateCost), 188, y, { align: 'right' });
+  y += 7;
+  doc.text('Transit Insurance', 22, y);
+  doc.text(formatPrice(shipping.insuranceCost), 188, y, { align: 'right' });
+  y += 12;
+
+  doc.setFillColor(28, 25, 23);
+  doc.rect(20, y - 7, 170, 14, 'F');
+  doc.setTextColor(255);
+  doc.setFont('helvetica', 'bold');
+  doc.text(primary.paymentStatus === 'paid' ? 'TOTAL PAID' : 'TOTAL AMOUNT DUE', 22, y + 2);
+  doc.text(formatPrice(grandTotal), 188, y + 2, { align: 'right' });
+  doc.setTextColor(28);
+
+  y += 21;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text(primary.paymentStatus === 'paid' ? 'PAYMENT STATUS: PAID' : 'PAYMENT STATUS: NOT PAID', 20, y);
+  y += 8;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text(`Payment or transfer questions: ${orderEmail}`, 20, y);
+  y += 6;
+  doc.text('Please include the invoice number in every payment confirmation.', 20, y);
+
+  doc.save(`soullmongallery-invoice-${primary.orderCode}.pdf`);
+}
+
 interface CheckoutModalProps {
   open: boolean;
   onClose: () => void;
@@ -333,7 +434,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4">
+    <div className="checkout-modal-shell fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4">
       <div className="bg-white border border-stone-200 w-full max-w-4xl max-h-[94vh] overflow-y-auto relative shadow-2xl">
         <button
           onClick={onClose}
@@ -344,7 +445,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         </button>
 
         {pendingGateway ? (
-          <div className="p-5 sm:p-8 md:p-10 space-y-6">
+          <div className="invoice-sheet p-5 sm:p-8 md:p-10 space-y-6">
             <div className="flex items-start gap-4 border-b border-stone-200 pb-6">
               <ExternalLink className="w-8 h-8 text-[#1E3A8A] shrink-0 mt-1" />
               <div>
@@ -389,6 +490,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             )}
 
             <div className="flex flex-wrap gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() =>
+                  downloadInvoicePdf({
+                    orders: pendingGateway.orders,
+                    grandTotal: pendingGateway.grandTotal,
+                    formatPrice,
+                    orderEmail: settings.orderEmail || 'order@soullmongallery.com',
+                  })
+                }
+                className="inline-flex items-center gap-2 border border-stone-300 px-5 py-3 text-xs font-semibold uppercase tracking-wider text-stone-800 hover:bg-stone-100"
+              >
+                <Printer className="w-4 h-4" />
+                Download Invoice PDF
+              </button>
               <a
                 href={pendingGateway.url}
                 target="_blank"
@@ -419,7 +535,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </div>
           </div>
         ) : pendingWire ? (
-          <div className="p-5 sm:p-8 md:p-10 space-y-6">
+          <div className="invoice-sheet p-5 sm:p-8 md:p-10 space-y-6">
             <div className="flex items-start gap-4 border-b border-stone-200 pb-6">
               <Clock className="w-8 h-8 text-amber-700 shrink-0 mt-1" />
               <div>
@@ -472,6 +588,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             <div className="no-print flex flex-wrap gap-3 pt-2">
               <button
                 type="button"
+                onClick={() =>
+                  downloadInvoicePdf({
+                    orders: pendingWire.orders,
+                    grandTotal: pendingWire.grandTotal,
+                    formatPrice,
+                    orderEmail: settings.orderEmail || 'order@soullmongallery.com',
+                  })
+                }
+                className="inline-flex items-center gap-2 border border-stone-300 px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-stone-800 hover:bg-stone-100"
+              >
+                <Printer className="w-4 h-4" />
+                Download Invoice PDF
+              </button>
+              <button
+                type="button"
                 onClick={() => window.print()}
                 className="inline-flex items-center gap-2 border border-stone-300 px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-stone-800 hover:bg-stone-100"
               >
@@ -488,7 +619,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </div>
           </div>
         ) : completedCartResult ? (
-          <div className="p-5 sm:p-8 md:p-10 space-y-6">
+          <div className="invoice-sheet p-5 sm:p-8 md:p-10 space-y-6">
             <div className="flex items-start gap-4 border-b border-stone-200 pb-6">
               <CheckCircle2 className="w-8 h-8 text-emerald-700 shrink-0 mt-1" />
               <div>
@@ -555,7 +686,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </div>
           </div>
         ) : completedOrder ? (
-          <div className="p-5 sm:p-8 md:p-10 space-y-6">
+          <div className="invoice-sheet p-5 sm:p-8 md:p-10 space-y-6">
             <div className="flex items-start gap-4 border-b border-stone-200 pb-6">
               <CheckCircle2 className="w-8 h-8 text-emerald-700 shrink-0 mt-1" />
               <div>

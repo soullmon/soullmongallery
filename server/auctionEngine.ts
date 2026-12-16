@@ -48,15 +48,15 @@ export function createNotification(
 const DESTINATION_MULTIPLIER: Record<string, number> = {
   'Jabodetabek (Greater Jakarta)': 1.0,
   Jabodetabek: 1.0,
-  'Java (Bandung / Surabaya / Yogyakarta)': 1.25,
-  'Jawa (Bandung / Surabaya / Yogyakarta)': 1.25,
-  'Bali & Nusa Tenggara': 1.6,
-  'Sumatra & Kalimantan': 1.8,
-  'Sumatera & Kalimantan': 1.8,
-  'Sulawesi & Eastern Indonesia': 2.1,
-  'Sulawesi & Indonesia Timur': 2.1,
-  'International (DHL / Art Freight)': 4.5,
-  'Internasional (DHL / Art Freight)': 4.5,
+  'Java (Bandung / Surabaya / Yogyakarta)': 1.12,
+  'Jawa (Bandung / Surabaya / Yogyakarta)': 1.12,
+  'Bali & Nusa Tenggara': 1.28,
+  'Sumatra & Kalimantan': 1.38,
+  'Sumatera & Kalimantan': 1.38,
+  'Sulawesi & Eastern Indonesia': 1.55,
+  'Sulawesi & Indonesia Timur': 1.55,
+  'International (DHL / Art Freight)': 3.5,
+  'Internasional (DHL / Art Freight)': 3.5,
 };
 
 export function calculateShippingQuote(
@@ -72,12 +72,12 @@ export function calculateShippingQuote(
 ): ShippingQuote {
   const { widthCm, heightCm, depthCm } = artwork.dimensions;
   // Add modest protective packaging clearance (+8cm) for volumetric calculation
-  const packedW = Math.max(10, widthCm + 8);
-  const packedH = Math.max(10, heightCm + 8);
-  const packedD = Math.max(8, depthCm + 8);
+  const packedW = Math.max(10, widthCm + 6);
+  const packedH = Math.max(10, heightCm + 6);
+  const packedD = Math.max(8, depthCm + 6);
 
   const volumetricWeightKg = Number(
-    ((packedW * packedH * packedD) / (settings.volumetricDivisor || 4000)).toFixed(2)
+    ((packedW * packedH * packedD) / Math.max(6000, settings.volumetricDivisor || 6000)).toFixed(2)
   );
   const actualWeightKg = Number((artwork.weightKg || 5).toFixed(2));
   const chargeableWeightKg = Math.max(actualWeightKg, volumetricWeightKg);

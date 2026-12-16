@@ -49,6 +49,7 @@ import {
 import {
   sendCustomAccountEmail,
   sendOrderConfirmationEmail,
+  sendOrderPaymentInstructionEmail,
   sendRegistrationOtpEmail,
   sendShippingTrackingEmail,
   sendTestEmail,
@@ -2925,6 +2926,56 @@ app.patch('/api/admin/orders/:id', requireAdmin('orders'), async (req: Authentic
   broadcastSse('artwork:updated', { orderId: order.id });
   res.json({ order });
 });
+
+app.post(
+  '/api/admin/orders/:id/payment-instructions',
+  requireAdmin('orders'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const order = db.orders.find((o) => o.id === req.params.id);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const message = sanitizeText(req.body?.message, 4000);
+    if (!message) {
+      res.status(400).json({ error: 'Payment instructions are required.' });
+      return;
+    }
+
+    createNotification(
+      db,
+      {
+        userId: order.buyerId,
+        type: 'order',
+        title: `Payment Instructions — ${order.orderCode}`,
+        message,
+        artworkId: order.artworkId,
+        orderId: order.id,
+      },
+      broadcastSse
+    );
+
+    const mailResult = await sendOrderPaymentInstructionEmail({
+      order,
+      subject: sanitizeText(req.body?.subject, 140) || undefined,
+      message,
+      settings: db.settings,
+    });
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: 'SEND_PAYMENT_INSTRUCTIONS',
+      targetType: 'order',
+      targetId: order.id,
+      details: `Sent payment instructions for ${order.orderCode} to ${order.buyerEmail}.`,
+    });
+    await saveDb();
+    res.json({ ok: true, emailed: mailResult.sent, reason: mailResult.reason });
+  }
+);
 
 app.post(
   '/api/admin/test-email',
