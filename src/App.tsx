@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Menu, ShoppingBag, X } from 'lucide-react';
+import { ChevronDown, LogOut, Menu, ShoppingBag, UserCircle, X } from 'lucide-react';
 import {
   api,
   setBuyerToken,
@@ -25,6 +25,7 @@ import { ArtworkDetailModal } from './components/ArtworkDetailModal';
 import { CheckoutModal } from './components/CheckoutModal';
 import { BuyerAuthModal } from './components/BuyerAuthModal';
 import { CartDrawerModal } from './components/CartDrawerModal';
+import { CollectorProfileView } from './components/CollectorProfileView';
 
 const CurrencySwitcher: React.FC<{ fullWidth?: boolean }> = ({ fullWidth = false }) => {
   const { currency, setCurrency } = useCurrency();
@@ -109,13 +110,23 @@ const CurrencySwitcher: React.FC<{ fullWidth?: boolean }> = ({ fullWidth = false
   );
 };
 
-type ActiveRoute = 'catalog' | 'auctions' | 'archive' | 'collectors' | 'portal' | 'cms';
+type ActiveRoute =
+  | 'catalog'
+  | 'auctions'
+  | 'archive'
+  | 'collectors'
+  | 'portal'
+  | 'profile'
+  | 'cms';
 
 function detectInitialRoute(): ActiveRoute {
   if (typeof window === 'undefined') return 'catalog';
   const { pathname, hash, search } = window.location;
   if (pathname === '/cms' || hash === '#cms' || new URLSearchParams(search).has('cms')) {
     return 'cms';
+  }
+  if (pathname === '/profile' || hash === '#profile' || new URLSearchParams(search).has('profile')) {
+    return 'profile';
   }
   return 'catalog';
 }
@@ -227,6 +238,12 @@ export const App: React.FC = () => {
       const { pathname, hash, search } = window.location;
       if (pathname === '/cms' || hash === '#cms' || new URLSearchParams(search).has('cms')) {
         setRoute('cms');
+      } else if (
+        pathname === '/profile' ||
+        hash === '#profile' ||
+        new URLSearchParams(search).has('profile')
+      ) {
+        setRoute('profile');
       }
     };
     window.addEventListener('hashchange', syncRouteFromUrl);
@@ -525,16 +542,35 @@ export const App: React.FC = () => {
             </button>
 
             {buyerUser ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setBuyerToken(null);
-                  setBuyerUser(null);
-                }}
-                className="hidden md:inline-flex items-center px-4 py-2 text-xs font-medium border border-white/25 text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
-              >
-                {buyerUser.name} · Sign Out
-              </button>
+              <div className="hidden md:flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => navigate('profile')}
+                  aria-label={`Open profile for ${buyerUser.name}`}
+                  className="inline-flex items-center gap-2 px-2.5 py-1.5 text-xs font-medium border border-white/25 text-white hover:bg-white/10 transition-colors whitespace-nowrap"
+                >
+                  <span className="w-7 h-7 rounded-full bg-[#1E3A8A] border border-white/20 flex items-center justify-center text-xs font-semibold">
+                    {buyerUser.name.trim().charAt(0).toUpperCase() || 'C'}
+                  </span>
+                  <span className="max-w-[120px] truncate">{buyerUser.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBuyerToken(null);
+                    setBuyerUser(null);
+                    setMyDeposits([]);
+                    setMyOrders([]);
+                    setMyNotifications([]);
+                    navigate('catalog');
+                  }}
+                  aria-label="Sign out"
+                  title="Sign Out"
+                  className="w-9 h-9 inline-flex items-center justify-center border border-white/25 text-white hover:bg-white/10 transition-colors"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
             ) : (
               <button
                 type="button"
@@ -596,17 +632,35 @@ export const App: React.FC = () => {
                 Cart ({cartArtworks.length})
               </button>
               {buyerUser ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBuyerToken(null);
-                    setBuyerUser(null);
-                    setMobileMenuOpen(false);
-                  }}
-                  className="w-full border border-white/25 text-white py-2 text-xs font-medium"
-                >
-                  Sign Out ({buyerUser.name})
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigate('profile');
+                      setMobileMenuOpen(false);
+                    }}
+                    className="border border-white/25 text-white py-2 text-xs font-medium inline-flex items-center justify-center gap-2"
+                  >
+                    <UserCircle className="w-4 h-4" />
+                    <span className="truncate">{buyerUser.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBuyerToken(null);
+                      setBuyerUser(null);
+                      setMyDeposits([]);
+                      setMyOrders([]);
+                      setMyNotifications([]);
+                      setMobileMenuOpen(false);
+                      navigate('catalog');
+                    }}
+                    className="border border-white/25 text-white py-2 text-xs font-medium inline-flex items-center justify-center gap-2"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Sign Out
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"
@@ -753,13 +807,6 @@ export const App: React.FC = () => {
                 orders={myOrders}
                 notifications={myNotifications}
                 onRequireAuth={() => setAuthModalOpen(true)}
-                onSignOut={() => {
-                  setBuyerToken(null);
-                  setBuyerUser(null);
-                  setMyDeposits([]);
-                  setMyOrders([]);
-                  setMyNotifications([]);
-                }}
                 onMarkNotificationsRead={async () => {
                   await api.markNotificationsRead();
                   fetchBuyerOverview();
@@ -772,6 +819,30 @@ export const App: React.FC = () => {
                     existingOrder: order,
                   })
                 }
+              />
+            )}
+
+            {route === 'profile' && (
+              <CollectorProfileView
+                user={buyerUser}
+                deposits={myDeposits}
+                orders={myOrders}
+                notifications={myNotifications}
+                onRequireAuth={() => setAuthModalOpen(true)}
+                onSignOut={() => {
+                  setBuyerToken(null);
+                  setBuyerUser(null);
+                  setMyDeposits([]);
+                  setMyOrders([]);
+                  setMyNotifications([]);
+                  navigate('catalog');
+                }}
+                onOpenOrders={() => navigate('portal')}
+                onOpenAuctions={() => navigate('auctions')}
+                onMarkNotificationsRead={async () => {
+                  await api.markNotificationsRead();
+                  fetchBuyerOverview();
+                }}
               />
             )}
 
