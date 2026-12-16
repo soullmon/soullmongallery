@@ -194,12 +194,10 @@ app.get('/api/bootstrap', (req, res) => {
     );
 
   const collectors: PublicCollectorEntry[] = [];
-  const coveredArtworkIds = new Set<string>();
 
   for (const order of db.orders) {
     if (order.paymentStatus !== 'paid') continue;
     const art = db.artworks.find((a) => a.id === order.artworkId);
-    coveredArtworkIds.add(order.artworkId);
     collectors.push({
       id: `col-ord-${order.id}`,
       collectorName: order.buyerName,
@@ -216,27 +214,6 @@ app.get('/api/bootstrap', (req, res) => {
       acquiredYear: new Date(order.updatedAt || order.createdAt).getFullYear().toString(),
       acquiredAt: order.updatedAt || order.createdAt,
       certificateNo: art?.coa.certificateNo || '-',
-    });
-  }
-
-  for (const art of visibleArtworks) {
-    if (art.status !== 'sold' || coveredArtworkIds.has(art.id)) continue;
-    const lastProv =
-      art.provenance && art.provenance.length > 0
-        ? art.provenance[art.provenance.length - 1]
-        : null;
-    collectors.push({
-      id: `col-art-${art.id}`,
-      collectorName: lastProv?.holder || 'Private Collection',
-      artworkId: art.id,
-      artworkTitle: art.title,
-      artworkYear: art.year,
-      artworkImage: art.images[0] || '/gallery/featured.jpeg',
-      accessionNumber: art.accessionNumber,
-      acquisitionType: 'archive_provenance',
-      acquiredYear: lastProv?.year || art.year,
-      acquiredAt: art.updatedAt || art.createdAt,
-      certificateNo: art.coa.certificateNo,
     });
   }
 

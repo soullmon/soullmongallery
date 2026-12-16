@@ -12,7 +12,6 @@ interface CollectorsViewProps {
 const ACQUISITION_LABEL: Record<PublicCollectorEntry['acquisitionType'], string> = {
   direct_buy: 'Direct Purchase',
   auction_win: 'Auction Winner',
-  archive_provenance: 'Archive Provenance',
 };
 
 export const CollectorsView: React.FC<CollectorsViewProps> = ({
@@ -58,7 +57,7 @@ export const CollectorsView: React.FC<CollectorsViewProps> = ({
             Verified Collectors Registry
           </h1>
           <p className="text-xs sm:text-sm text-stone-600 leading-relaxed">
-            Public registry of collectors who have acquired works by Soullmon through direct purchase, official gallery auctions, or COA-verified archive provenance.
+            Public registry of collectors with completed purchases or official gallery auction orders.
           </p>
         </div>
 
@@ -86,7 +85,6 @@ export const CollectorsView: React.FC<CollectorsViewProps> = ({
             { id: 'all' as const, label: 'All Acquisitions' },
             { id: 'direct_buy' as const, label: 'Direct Purchase' },
             { id: 'auction_win' as const, label: 'Auction Winner' },
-            { id: 'archive_provenance' as const, label: 'Archive Provenance' },
           ].map((tab) => (
             <button
               type="button"
@@ -119,10 +117,12 @@ export const CollectorsView: React.FC<CollectorsViewProps> = ({
       {filteredCollectors.length === 0 ? (
         <div className="bg-white border border-stone-200 p-10 text-center space-y-2 rounded-lg sm:rounded-none">
           <p className="font-serif-display uppercase text-lg sm:text-xl text-stone-800">
-            No matching collector records found
+            {collectors.length === 0 ? 'No collector records yet' : 'No matching collector records found'}
           </p>
           <p className="text-xs text-stone-500">
-            Collector records are added automatically once a direct purchase or winning auction settlement is paid.
+            {collectors.length === 0
+              ? 'Verified collector records will appear here after an order is paid.'
+              : 'Try adjusting your search or acquisition filter.'}
           </p>
         </div>
       ) : (

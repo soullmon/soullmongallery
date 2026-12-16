@@ -352,7 +352,7 @@ export interface PublicCollectorEntry {
   artworkYear: string;
   artworkImage: string;
   accessionNumber: string;
-  acquisitionType: 'direct_buy' | 'auction_win' | 'archive_provenance';
+  acquisitionType: 'direct_buy' | 'auction_win';
   acquiredYear: string;
   acquiredAt?: string;
   certificateNo: string;
