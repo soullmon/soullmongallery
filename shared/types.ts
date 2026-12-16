@@ -315,6 +315,14 @@ export interface CollectorAccount {
   email: string;
   alias: string;
   emailVerified: boolean;
+  profileImageUrl?: string;
+  bio?: string;
+  socialLinks?: {
+    instagram?: string;
+    facebook?: string;
+    tiktok?: string;
+    website?: string;
+  };
   createdAt: string;
 }
 
@@ -325,6 +333,14 @@ export interface AuthSessionUser {
   alias?: string;
   role: 'owner' | 'staff' | 'buyer';
   permissions: AdminPermission[];
+  profileImageUrl?: string;
+  bio?: string;
+  socialLinks?: {
+    instagram?: string;
+    facebook?: string;
+    tiktok?: string;
+    website?: string;
+  };
 }
 
 export interface PublicCollectorEntry {

@@ -549,9 +549,17 @@ export const App: React.FC = () => {
                   aria-label={`Open profile for ${buyerUser.name}`}
                   className="inline-flex items-center gap-2 px-2.5 py-1.5 text-xs font-medium border border-white/25 text-white hover:bg-white/10 transition-colors whitespace-nowrap"
                 >
-                  <span className="w-7 h-7 rounded-full bg-[#1E3A8A] border border-white/20 flex items-center justify-center text-xs font-semibold">
-                    {buyerUser.name.trim().charAt(0).toUpperCase() || 'C'}
-                  </span>
+                  {buyerUser.profileImageUrl ? (
+                    <img
+                      src={buyerUser.profileImageUrl}
+                      alt={buyerUser.name}
+                      className="w-7 h-7 rounded-full object-cover border border-white/20"
+                    />
+                  ) : (
+                    <span className="w-7 h-7 rounded-full bg-[#1E3A8A] border border-white/20 flex items-center justify-center text-xs font-semibold">
+                      {buyerUser.name.trim().charAt(0).toUpperCase() || 'C'}
+                    </span>
+                  )}
                   <span className="max-w-[120px] truncate">{buyerUser.name}</span>
                 </button>
                 <button
@@ -641,7 +649,11 @@ export const App: React.FC = () => {
                     }}
                     className="border border-white/25 text-white py-2 text-xs font-medium inline-flex items-center justify-center gap-2"
                   >
-                    <UserCircle className="w-4 h-4" />
+                    {buyerUser.profileImageUrl ? (
+                      <img src={buyerUser.profileImageUrl} alt={buyerUser.name} className="w-5 h-5 rounded-full object-cover" />
+                    ) : (
+                      <UserCircle className="w-4 h-4" />
+                    )}
                     <span className="truncate">{buyerUser.name}</span>
                   </button>
                   <button
@@ -839,6 +851,7 @@ export const App: React.FC = () => {
                 }}
                 onOpenOrders={() => navigate('portal')}
                 onOpenAuctions={() => navigate('auctions')}
+                onProfileUpdated={(updatedUser) => setBuyerUser(updatedUser)}
                 onMarkNotificationsRead={async () => {
                   await api.markNotificationsRead();
                   fetchBuyerOverview();

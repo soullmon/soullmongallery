@@ -219,6 +219,35 @@ export const api = {
 
   getBuyerOverview: () => apiRequest<BuyerOverviewResponse>('/api/my/overview'),
 
+  updateCollectorProfile: (payload: {
+    name?: string;
+    alias?: string;
+    bio?: string;
+    profileImageUrl?: string;
+    socialLinks?: {
+      instagram?: string;
+      facebook?: string;
+      tiktok?: string;
+      website?: string;
+    };
+  }) =>
+    apiRequest<{ user: AuthSessionUser }>('/api/my/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+      tokenMode: 'buyer',
+    }),
+
+  uploadCollectorAvatar: (payload: {
+    fileName: string;
+    mimeType: string;
+    base64Data: string;
+  }) =>
+    apiRequest<{ imageUrl: string }>('/api/my/upload-avatar', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'buyer',
+    }),
+
   markNotificationsRead: () =>
     apiRequest<{ ok: boolean }>('/api/my/notifications/read', { method: 'POST' }),
 

@@ -1,5 +1,6 @@
-import React from 'react';
-import { Bell, LogOut, PackageCheck, ShieldCheck, ShoppingBag, UserCircle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Bell, LogOut, PackageCheck, ShieldCheck, ShoppingBag, UserCircle, Camera } from 'lucide-react';
+import { api } from '../api';
 import { useCurrency } from '../currency';
 import type {
   AuthSessionUser,
@@ -18,6 +19,7 @@ interface CollectorProfileViewProps {
   onOpenOrders: () => void;
   onOpenAuctions: () => void;
   onMarkNotificationsRead: () => void;
+  onProfileUpdated: (user: AuthSessionUser) => void;
 }
 
 export const CollectorProfileView: React.FC<CollectorProfileViewProps> = ({
@@ -30,8 +32,41 @@ export const CollectorProfileView: React.FC<CollectorProfileViewProps> = ({
   onOpenOrders,
   onOpenAuctions,
   onMarkNotificationsRead,
+  onProfileUpdated,
 }) => {
   const { formatPrice } = useCurrency();
+  const [editing, setEditing] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [draft, setDraft] = useState({
+    name: user?.name || '',
+    alias: user?.alias || '',
+    bio: user?.bio || '',
+    profileImageUrl: user?.profileImageUrl || '',
+    socialLinks: {
+      instagram: user?.socialLinks?.instagram || '',
+      facebook: user?.socialLinks?.facebook || '',
+      tiktok: user?.socialLinks?.tiktok || '',
+      website: user?.socialLinks?.website || '',
+    },
+  });
+
+  useEffect(() => {
+    if (!user) return;
+    setDraft({
+      name: user.name,
+      alias: user.alias || '',
+      bio: user.bio || '',
+      profileImageUrl: user.profileImageUrl || '',
+      socialLinks: {
+        instagram: user.socialLinks?.instagram || '',
+        facebook: user.socialLinks?.facebook || '',
+        tiktok: user.socialLinks?.tiktok || '',
+        website: user.socialLinks?.website || '',
+      },
+    });
+  }, [user]);
 
   if (!user) {
     return (
@@ -56,14 +91,63 @@ export const CollectorProfileView: React.FC<CollectorProfileViewProps> = ({
   const unreadCount = notifications.filter((notification) => !notification.read).length;
   const heldDeposits = deposits.filter((deposit) => deposit.status === 'held');
 
+  const handleAvatarUpload = async (file: File) => {
+    setError('');
+    setUploading(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === 'string'
+            ? resolve(reader.result)
+            : reject(new Error('Failed to read profile photo.'));
+        reader.onerror = () => reject(new Error('Failed to read profile photo.'));
+        reader.readAsDataURL(file);
+      });
+      const result = await api.uploadCollectorAvatar({
+        fileName: file.name,
+        mimeType: file.type,
+        base64Data: dataUrl,
+      });
+      setDraft((prev) => ({ ...prev, profileImageUrl: result.imageUrl }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to upload profile photo.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleSaveProfile = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setSaving(true);
+    try {
+      const result = await api.updateCollectorProfile(draft);
+      onProfileUpdated(result.user);
+      setEditing(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save profile.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="max-w-[1280px] mx-auto px-3 sm:px-6 py-6 sm:py-10 space-y-6">
       <div className="bg-white border border-stone-200 p-5 sm:p-7">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
           <div className="flex items-center gap-4 min-w-0">
-            <div className="w-16 h-16 shrink-0 rounded-full bg-[#1E3A8A] text-white flex items-center justify-center text-2xl font-serif-display">
-              {initial}
-            </div>
+            {user.profileImageUrl ? (
+              <img
+                src={user.profileImageUrl}
+                alt={user.name}
+                className="w-16 h-16 shrink-0 rounded-full object-cover border border-stone-200"
+              />
+            ) : (
+              <div className="w-16 h-16 shrink-0 rounded-full bg-[#1E3A8A] text-white flex items-center justify-center text-2xl font-serif-display">
+                {initial}
+              </div>
+            )}
             <div className="min-w-0">
               <p className="text-[10px] uppercase tracking-widest text-stone-500">Collector Profile</p>
               <h1 className="font-serif-display text-2xl sm:text-3xl font-semibold text-stone-900 truncate">
@@ -71,18 +155,149 @@ export const CollectorProfileView: React.FC<CollectorProfileViewProps> = ({
               </h1>
               {user.alias && <p className="text-sm text-stone-600 truncate">{user.alias}</p>}
               <p className="text-xs text-stone-500 truncate">{user.email}</p>
+              {user.bio && <p className="text-xs text-stone-600 mt-2 max-w-xl line-clamp-2">{user.bio}</p>}
+              {user.socialLinks && (
+                <div className="flex flex-wrap gap-3 mt-2">
+                  {(['instagram', 'facebook', 'tiktok', 'website'] as const).map((network) => {
+                    const link = user.socialLinks?.[network];
+                    if (!link) return null;
+                    const href =
+                      /^https?:\/\//i.test(link)
+                        ? link
+                        : ['instagram', 'facebook', 'tiktok'].includes(network)
+                          ? `https://${network === 'instagram' ? 'instagram.com' : network === 'facebook' ? 'facebook.com' : 'tiktok.com'}/${link.replace(/^@/, '')}`
+                          : link;
+                    return (
+                      <a
+                        key={network}
+                        href={href}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] text-[#1E3A8A] hover:underline capitalize"
+                      >
+                        {network}
+                      </a>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="inline-flex items-center justify-center gap-2 border border-stone-300 px-4 py-2 text-xs font-medium text-stone-700 hover:border-red-700 hover:text-red-700"
-          >
-            <LogOut className="w-4 h-4" />
-            Sign Out
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setEditing((prev) => !prev)}
+              className="border border-stone-300 px-4 py-2 text-xs font-medium text-stone-700 hover:border-stone-900"
+            >
+              {editing ? 'Close Editor' : 'Edit Profile'}
+            </button>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex items-center justify-center gap-2 border border-stone-300 px-4 py-2 text-xs font-medium text-stone-700 hover:border-red-700 hover:text-red-700"
+            >
+              <LogOut className="w-4 h-4" />
+              Sign Out
+            </button>
+          </div>
         </div>
       </div>
+
+      {editing && (
+        <form onSubmit={handleSaveProfile} className="bg-white border border-stone-200 p-5 sm:p-6 space-y-5">
+          <div className="flex items-center gap-4 border-b border-stone-200 pb-4">
+            {draft.profileImageUrl ? (
+              <img src={draft.profileImageUrl} alt="Profile preview" className="w-20 h-20 rounded-full object-cover border border-stone-200" />
+            ) : (
+              <div className="w-20 h-20 rounded-full bg-[#1E3A8A] text-white flex items-center justify-center text-2xl font-serif-display">
+                {draft.name.trim().charAt(0).toUpperCase() || 'C'}
+              </div>
+            )}
+            <label className="inline-flex items-center gap-2 border border-stone-300 px-3 py-2 text-xs font-medium cursor-pointer hover:border-stone-900">
+              <Camera className="w-4 h-4" />
+              {uploading ? 'Uploading...' : 'Change Photo'}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                disabled={uploading}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void handleAvatarUpload(file);
+                  event.target.value = '';
+                }}
+              />
+            </label>
+          </div>
+
+          {error && <div className="border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1">Username / Display Name</label>
+              <input
+                value={draft.name}
+                onChange={(event) => setDraft((prev) => ({ ...prev, name: event.target.value }))}
+                className="w-full border border-stone-300 px-3 py-2 text-sm"
+                maxLength={80}
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1">Collector Alias</label>
+              <input
+                value={draft.alias}
+                onChange={(event) => setDraft((prev) => ({ ...prev, alias: event.target.value }))}
+                className="w-full border border-stone-300 px-3 py-2 text-sm"
+                maxLength={80}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-stone-700 mb-1">Bio</label>
+            <textarea
+              value={draft.bio}
+              onChange={(event) => setDraft((prev) => ({ ...prev, bio: event.target.value }))}
+              className="w-full border border-stone-300 px-3 py-2 text-sm"
+              rows={4}
+              maxLength={500}
+              placeholder="Tell others about your art collection..."
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {(['instagram', 'facebook', 'tiktok', 'website'] as const).map((network) => (
+              <div key={network}>
+                <label className="block text-xs font-medium text-stone-700 mb-1 capitalize">
+                  {network === 'website' ? 'Website / Other Link' : network}
+                </label>
+                <input
+                  value={draft.socialLinks[network]}
+                  onChange={(event) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      socialLinks: { ...prev.socialLinks, [network]: event.target.value },
+                    }))
+                  }
+                  className="w-full border border-stone-300 px-3 py-2 text-sm"
+                  placeholder={network === 'website' ? 'https://...' : '@username'}
+                  maxLength={240}
+                />
+              </div>
+            ))}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setEditing(false)} className="border border-stone-300 px-4 py-2 text-xs font-medium">
+              Cancel
+            </button>
+            <button type="submit" disabled={saving || uploading} className="bg-[#1C1917] text-white px-5 py-2 text-xs font-semibold uppercase tracking-wider disabled:opacity-50">
+              {saving ? 'Saving...' : 'Save Profile'}
+            </button>
+          </div>
+        </form>
+      )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white border border-stone-200 p-4">

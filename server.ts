@@ -57,6 +57,7 @@ import {
 import type {
   AdminPermission,
   Artwork,
+  AuthSessionUser,
   ArtworkPreviewMode,
   ArtworkPreviewSettings,
   ArtworkStatus,
@@ -378,6 +379,28 @@ app.post('/api/shipping/calculate', (req, res) => {
 });
 
 // --- Auth & Account Endpoints ---
+function toBuyerSessionUser(account: {
+  id: string;
+  name: string;
+  email: string;
+  alias: string;
+  profileImageUrl?: string;
+  bio?: string;
+  socialLinks?: AuthSessionUser['socialLinks'];
+}): AuthSessionUser {
+  return {
+    id: account.id,
+    name: account.name,
+    email: account.email,
+    alias: account.alias,
+    role: 'buyer',
+    permissions: [],
+    profileImageUrl: account.profileImageUrl,
+    bio: account.bio,
+    socialLinks: account.socialLinks,
+  };
+}
+
 app.get('/api/auth/status', (req, res) => {
   const db = loadDb();
   const tokenUser = extractBearerUser(req);
@@ -388,14 +411,7 @@ app.get('/api/auth/status', (req, res) => {
     );
   const user =
     tokenUser && tokenUser.role === 'buyer' && account
-      ? {
-          id: account.id,
-          name: account.name,
-          email: account.email,
-          alias: account.alias,
-          role: 'buyer' as const,
-          permissions: [] as AdminPermission[],
-        }
+      ? toBuyerSessionUser(account)
       : tokenUser && account
         ? {
             id: account.id,
@@ -574,14 +590,7 @@ app.post(
       return;
     }
 
-    const user = {
-      id: existing.id,
-      name: existing.name,
-      email: existing.email,
-      alias: existing.alias,
-      role: 'buyer' as const,
-      permissions: [] as AdminPermission[],
-    };
+    const user = toBuyerSessionUser(existing);
     res.json({ token: signAuthToken(user), user });
   }
 );
@@ -775,14 +784,17 @@ app.post(
     });
     await saveDb();
 
-    const user = {
-      id: buyerId,
-      name: pending.name,
-      email,
-      alias,
-      role: 'buyer' as const,
-      permissions: [] as AdminPermission[],
-    };
+    const createdAccount = db.accounts.find((a) => a.id === buyerId);
+    const user = createdAccount
+      ? toBuyerSessionUser(createdAccount)
+      : ({
+          id: buyerId,
+          name: pending.name,
+          email,
+          alias,
+          role: 'buyer',
+          permissions: [],
+        } as AuthSessionUser);
     res.json({ token: signAuthToken(user), user });
   }
 );
@@ -812,14 +824,7 @@ app.post(
       res.status(401).json({ error: 'Incorrect collector email or password.' });
       return;
     }
-    const user = {
-      id: existing.id,
-      name: existing.name,
-      email: existing.email,
-      alias: existing.alias,
-      role: 'buyer' as const,
-      permissions: [] as AdminPermission[],
-    };
+    const user = toBuyerSessionUser(existing);
     res.json({ token: signAuthToken(user), user });
   }
 );
@@ -852,6 +857,56 @@ app.post('/api/my/notifications/read', requireAuth, async (req: AuthenticatedReq
   }
   await saveDb();
   res.json({ ok: true });
+});
+
+app.put('/api/my/profile', requireAuth, async (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const account = db.accounts.find(
+    (candidate) => candidate.id === req.user!.id && candidate.role === 'buyer'
+  );
+  if (!account) {
+    res.status(404).json({ error: 'Collector account not found.' });
+    return;
+  }
+
+  if (req.body?.name !== undefined) {
+    account.name = sanitizeText(req.body.name, 80);
+    if (!account.name) {
+      res.status(400).json({ error: 'Username / display name is required.' });
+      return;
+    }
+  }
+  if (req.body?.alias !== undefined) {
+    account.alias = sanitizeText(req.body.alias, 80) || account.alias;
+  }
+  if (req.body?.bio !== undefined) {
+    account.bio = sanitizeText(req.body.bio, 500);
+  }
+  if (req.body?.profileImageUrl !== undefined) {
+    account.profileImageUrl = sanitizeImageOrDocUrl(req.body.profileImageUrl) || undefined;
+  }
+  if (req.body?.socialLinks && typeof req.body.socialLinks === 'object') {
+    const rawLinks = req.body.socialLinks as Record<string, unknown>;
+    const cleanLinks: NonNullable<typeof account.socialLinks> = {};
+    for (const key of ['instagram', 'facebook', 'tiktok', 'website'] as const) {
+      const value = sanitizeText(rawLinks[key], 240);
+      if (value) cleanLinks[key] = value;
+    }
+    account.socialLinks = cleanLinks;
+  }
+
+  addAuditLog(db, {
+    actorId: account.id,
+    actorName: account.name,
+    actorRole: 'buyer',
+    action: 'UPDATE_COLLECTOR_PROFILE',
+    targetType: 'account',
+    targetId: account.id,
+    details: 'Updated collector profile photo, name, bio, and social links.',
+  });
+  await saveDb();
+
+  res.json({ user: toBuyerSessionUser(account) });
 });
 
 app.post(
@@ -2473,7 +2528,12 @@ app.post('/api/admin/upload-coa', requireAdmin('catalog'), async (req: Authentic
   addAuditLog(db, {
     actorId: req.user!.id,
     actorName: req.user!.name,
-    actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+    actorRole:
+      req.user!.role === 'owner'
+        ? 'owner'
+        : req.user!.role === 'buyer'
+          ? 'buyer'
+          : 'staff',
     action: 'UPLOAD_COA_DOC',
     targetType: 'artwork',
     targetId: fileName,
@@ -2519,7 +2579,7 @@ app.get('/api/coa-doc/:filename', (req, res) => {
 async function handleValidatedMediaUpload(
   req: AuthenticatedRequest,
   res: express.Response,
-  prefix: 'preview' | 'artwork' | 'editorial'
+  prefix: 'preview' | 'artwork' | 'editorial' | 'avatar'
 ) {
   const mimeTypeRaw = sanitizeText(req.body?.mimeType, 80).toLowerCase();
   const base64Input = typeof req.body?.base64Data === 'string' ? req.body.base64Data.trim() : '';
@@ -2586,7 +2646,14 @@ async function handleValidatedMediaUpload(
     actorId: req.user!.id,
     actorName: req.user!.name,
     actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
-    action: prefix === 'artwork' ? 'UPLOAD_ARTWORK_IMAGE' : 'UPLOAD_PREVIEW_IMAGE',
+    action:
+      prefix === 'artwork'
+        ? 'UPLOAD_ARTWORK_IMAGE'
+        : prefix === 'avatar'
+          ? 'UPLOAD_COLLECTOR_AVATAR'
+          : prefix === 'editorial'
+            ? 'UPLOAD_EDITORIAL_IMAGE'
+            : 'UPLOAD_PREVIEW_IMAGE',
     targetType: 'artwork',
     targetId: fileName,
     details: `Uploaded ${prefix} photo (${rule.ext.toUpperCase()}, ${(buffer.length / 1024).toFixed(1)} KB).`,
@@ -2620,9 +2687,13 @@ app.post(
   }
 );
 
+app.post('/api/my/upload-avatar', requireAuth, async (req: AuthenticatedRequest, res) => {
+  await handleValidatedMediaUpload(req, res, 'avatar');
+});
+
 app.get('/api/media/:filename', (req, res) => {
   const filename = String(req.params.filename || '');
-  const match = /^(preview|artwork|editorial)-[a-f0-9]+\.(png|jpe?g|webp)$/i.exec(filename);
+  const match = /^(preview|artwork|editorial|avatar)-[a-f0-9]+\.(png|jpe?g|webp)$/i.exec(filename);
   if (!match) {
     res.status(404).send('Image not found.');
     return;

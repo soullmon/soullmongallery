@@ -78,6 +78,14 @@ export interface StoredAccount {
   permissions: AdminPermission[];
   passwordHash: string;
   emailVerified?: boolean;
+  profileImageUrl?: string;
+  bio?: string;
+  socialLinks?: {
+    instagram?: string;
+    facebook?: string;
+    tiktok?: string;
+    website?: string;
+  };
   createdAt: string;
 }
 
