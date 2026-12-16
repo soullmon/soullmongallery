@@ -902,7 +902,12 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
               { id: 'catalog' as const, label: 'Catalog & COA', icon: LayoutGrid, perm: 'catalog' as const },
               { id: 'auctions' as const, label: 'Auctions & Rules', icon: Gavel, perm: 'auctions' as const },
               { id: 'editorial' as const, label: 'Editorial & SEO', icon: FileText, perm: 'editorial' as const },
-              { id: 'orders' as const, label: 'Orders & Deposits', icon: Package, perm: 'orders' as const },
+              {
+                id: 'orders' as const,
+                label: `Orders & Deposits${(overview?.orders.length || 0) > 0 ? ` (${overview?.orders.length})` : ''}`,
+                icon: Package,
+                perm: 'orders' as const,
+              },
               { id: 'settings' as const, label: 'Settings & Audit Log', icon: Settings, perm: 'settings' as const },
             ].map((item) => {
               const Icon = item.icon;
@@ -2993,7 +2998,10 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
               </div>
 
               <div>
-                <label className="block text-stone-600 mb-1">Curatorial Note</label>
+                <label className="block text-stone-600 mb-1 font-medium">Curatorial Note</label>
+                <p className="text-[11px] text-stone-500 mb-1">
+                  Content shown in the Curatorial Note card on the Authentic / COA page.
+                </p>
                 <textarea
                   rows={3}
                   value={editorialDraft.curatorialNote}

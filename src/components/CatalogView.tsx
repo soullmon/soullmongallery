@@ -132,7 +132,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     if (featuredSlides.length <= 1 || isFeaturedPaused) return;
     const timer = window.setInterval(() => {
       setFeaturedSlideIdx((prev) => (prev + 1) % featuredSlides.length);
-    }, 5000);
+    }, 2400);
     return () => window.clearInterval(timer);
   }, [featuredSlides.length, isFeaturedPaused]);
 

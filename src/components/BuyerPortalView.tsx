@@ -308,13 +308,12 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
 
         <section className="lg:col-span-6 bg-white border border-stone-200 p-4 sm:p-6 space-y-4">
           <h2 className="font-semibold text-sm uppercase text-stone-900 border-b border-stone-200 pb-3">
-            Auction, Deposit & Shipping Terms
+            Curatorial Note
           </h2>
-          <ol className="space-y-2.5 text-xs text-stone-700 list-decimal pl-4 leading-relaxed">
-            {editorial.auctionRules.map((rule, idx) => (
-              <li key={idx}>{rule}</li>
-            ))}
-          </ol>
+          <p className="text-xs text-stone-700 leading-relaxed whitespace-pre-wrap">
+            {editorial.curatorialNote ||
+              'Every work at Soullmon Gallery originates from physical material exploration in our South Jakarta studio.'}
+          </p>
         </section>
       </div>
     </div>
