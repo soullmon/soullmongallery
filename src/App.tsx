@@ -476,8 +476,10 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('catalog')}
-              className={`whitespace-nowrap shrink-0 hover:text-white transition-colors ${
-                route === 'catalog' ? 'text-white underline underline-offset-8' : ''
+              className={`whitespace-nowrap shrink-0 ${
+                route === 'catalog'
+                  ? 'btn-soullmon-gradient px-2.5 py-1.5'
+                  : 'hover:text-white transition-colors'
               }`}
             >
               Catalog
@@ -485,8 +487,10 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('auctions')}
-              className={`whitespace-nowrap shrink-0 hover:text-white transition-colors ${
-                route === 'auctions' ? 'text-white underline underline-offset-8' : ''
+              className={`whitespace-nowrap shrink-0 ${
+                route === 'auctions'
+                  ? 'btn-soullmon-gradient px-2.5 py-1.5'
+                  : 'hover:text-white transition-colors'
               }`}
             >
               Auctions
@@ -494,8 +498,10 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('archive')}
-              className={`whitespace-nowrap shrink-0 hover:text-white transition-colors ${
-                route === 'archive' ? 'text-white underline underline-offset-8' : ''
+              className={`whitespace-nowrap shrink-0 ${
+                route === 'archive'
+                  ? 'btn-soullmon-gradient px-2.5 py-1.5'
+                  : 'hover:text-white transition-colors'
               }`}
             >
               Archive
@@ -503,8 +509,10 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('collectors')}
-              className={`whitespace-nowrap shrink-0 hover:text-white transition-colors ${
-                route === 'collectors' ? 'text-white underline underline-offset-8' : ''
+              className={`whitespace-nowrap shrink-0 ${
+                route === 'collectors'
+                  ? 'btn-soullmon-gradient px-2.5 py-1.5'
+                  : 'hover:text-white transition-colors'
               }`}
             >
               Collectors
@@ -512,8 +520,10 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('portal')}
-              className={`whitespace-nowrap shrink-0 hover:text-white transition-colors ${
-                route === 'portal' ? 'text-white underline underline-offset-8' : ''
+              className={`whitespace-nowrap shrink-0 ${
+                route === 'portal'
+                  ? 'btn-soullmon-gradient px-2.5 py-1.5'
+                  : 'hover:text-white transition-colors'
               }`}
             >
               Authentic {unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}
@@ -621,7 +631,11 @@ export const App: React.FC = () => {
                 type="button"
                 key={item.id}
                 onClick={() => navigate(item.id)}
-                className="block w-full text-left py-1.5 font-medium text-stone-200 hover:text-white"
+                className={`block w-full text-left py-1.5 px-3 font-medium ${
+                  route === item.id
+                    ? 'btn-soullmon-gradient text-white'
+                    : 'text-stone-200 hover:text-white'
+                }`}
               >
                 {item.label}
               </button>
