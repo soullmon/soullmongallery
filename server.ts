@@ -3347,6 +3347,13 @@ function resolveAbsoluteOgImageUrl(rawImage: string | undefined, baseUrl: string
   return `${baseUrl}${cleanPath}`;
 }
 
+function resolveOgImageType(rawImage: string): string {
+  const lower = rawImage.toLowerCase().split('?')[0];
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
 function injectDynamicOgHtml(html: string, req: express.Request): string {
   try {
     const db = loadDb();
@@ -3371,12 +3378,16 @@ function injectDynamicOgHtml(html: string, req: express.Request): string {
       : `${baseUrl}/`;
 
     const ogImage = resolveAbsoluteOgImageUrl(
-      matchedArtwork?.images?.[0] || db.editorial.heroBannerImage || '/gallery/featured.jpeg',
+      matchedArtwork?.images?.[0] ||
+        db.editorial.heroBannerImage ||
+        db.artworks.find((artwork) => artwork.featured)?.images?.[0] ||
+        '/gallery/featured.jpeg',
       baseUrl
     );
+    const ogImageType = resolveOgImageType(ogImage);
     const ogAlt = matchedArtwork
       ? `${matchedArtwork.title} by ${matchedArtwork.artist} at soullmongallery`
-      : 'Featured original impasto painting at soullmongallery';
+      : `${db.editorial.heroTitle || 'soullmongallery'} — Homepage Hero Preview`;
 
     const replaceMeta = (
       src: string,
@@ -3405,6 +3416,9 @@ function injectDynamicOgHtml(html: string, req: express.Request): string {
     out = replaceMeta(out, 'property', 'og:url', ogUrl);
     out = replaceMeta(out, 'property', 'og:image', ogImage);
     out = replaceMeta(out, 'property', 'og:image:secure_url', ogImage);
+    out = replaceMeta(out, 'property', 'og:image:type', ogImageType);
+    out = replaceMeta(out, 'property', 'og:image:width', '1200');
+    out = replaceMeta(out, 'property', 'og:image:height', '630');
     out = replaceMeta(out, 'property', 'og:image:alt', ogAlt);
     out = replaceMeta(out, 'name', 'twitter:title', ogTitle);
     out = replaceMeta(out, 'name', 'twitter:description', ogDescription);
@@ -3425,7 +3439,8 @@ async function startServer() {
   await initStore();
   startAuctionScheduler(broadcastSse);
 
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd =
+    process.env.NODE_ENV === 'production' || process.argv.includes('--production');
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },
