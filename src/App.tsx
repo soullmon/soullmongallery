@@ -860,6 +860,9 @@ export const App: React.FC = () => {
                     existingOrder: order,
                   })
                 }
+                onRentalUpdated={() => {
+                  fetchBuyerOverview();
+                }}
               />
             )}
 
@@ -1011,6 +1014,7 @@ export const App: React.FC = () => {
       <RentalBookingModal
         open={Boolean(rentalArtwork)}
         artwork={rentalArtwork}
+        settings={bootstrap?.settings}
         user={buyerUser}
         onClose={() => setRentalArtwork(null)}
         onRequireAuth={() => {

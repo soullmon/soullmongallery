@@ -72,7 +72,9 @@ import type {
   ProvenanceEntry,
   PublicCollectorEntry,
   RentalBooking,
+  RentalPaymentStage,
   RentalQuote,
+  RentalShippingMode,
   RentalStatus,
   ResolvedPreviewMode,
   RoomWallPreset,
@@ -1987,17 +1989,44 @@ function clearLegacyHeroFeaturedOverride(db: ReturnType<typeof loadDb>) {
 }
 
 // --- Artwork Rental Endpoints ---
+const RENTAL_BLOCKING_STATUSES = new Set<RentalStatus>([
+  'pending_approval',
+  'pending_payment',
+  'awaiting_payment',
+  'dp_confirmed',
+  'paid_in_full',
+  'packed',
+  'shipped',
+  'active',
+  'active_rental',
+  'return_inspection',
+]);
+
+const RENTAL_OCCUPIED_ARTWORK_STATUSES = new Set<RentalStatus>([
+  'shipped',
+  'active',
+  'active_rental',
+  'return_inspection',
+]);
+
+const RENTAL_RELEASE_STATUSES = new Set<RentalStatus>(['returned', 'completed', 'cancelled']);
+
+function subtractOneDayIso(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
 app.get('/api/rentals/availability/:artworkId', (req, res) => {
   const db = loadDb();
   const artworkId = sanitizeText(req.params.artworkId, 80);
   const bookedRanges = (db.rentals || [])
-    .filter(
-      (r) =>
-        r.artworkId === artworkId &&
-        (r.status === 'pending_approval' ||
-          r.status === 'awaiting_payment' ||
-          r.status === 'active')
-    )
+    .filter((r) => r.artworkId === artworkId && RENTAL_BLOCKING_STATUSES.has(r.status))
     .map((r) => ({
       startDate: r.startDate,
       endDate: r.endDate,
@@ -2051,10 +2080,17 @@ app.post(
     const artworkId = sanitizeText(req.body?.artworkId, 80);
     const startDate = parseIsoDateOnly(req.body?.startDate);
     const endDate = parseIsoDateOnly(req.body?.endDate);
+    const shippingMode: RentalShippingMode =
+      req.body?.shippingMode === 'pickup' || req.body?.shippingMethod === 'self_pickup'
+        ? 'pickup'
+        : req.body?.shippingMode === 'external_cargo'
+          ? 'external_cargo'
+          : 'self_courier';
     const shippingMethod: ShippingMethod =
-      req.body?.shippingMethod === 'self_pickup' ? 'self_pickup' : 'cargo_volumetric';
+      shippingMode === 'pickup' ? 'self_pickup' : 'cargo_volumetric';
+    const paymentStage: RentalPaymentStage = req.body?.paymentStage === 'dp' ? 'dp' : 'full';
     const destinationCity =
-      shippingMethod === 'self_pickup'
+      shippingMode === 'pickup'
         ? 'Self-Pickup (Studio)'
         : sanitizeText(req.body?.destinationCity, 100) || 'Jabodetabek (Greater Jakarta)';
     const deliveryAddress = sanitizeText(req.body?.deliveryAddress, 400);
@@ -2081,8 +2117,8 @@ app.post(
       res.status(400).json({ error: 'Phone / WhatsApp number is required for rental coordination.' });
       return;
     }
-    if (shippingMethod === 'cargo_volumetric' && !deliveryAddress) {
-      res.status(400).json({ error: 'Delivery address is required for art cargo delivery.' });
+    if (shippingMode !== 'pickup' && !deliveryAddress) {
+      res.status(400).json({ error: 'Delivery address is required for courier delivery.' });
       return;
     }
 
@@ -2102,9 +2138,7 @@ app.post(
     const hasConflict = db.rentals.some(
       (r) =>
         r.artworkId === artwork.id &&
-        (r.status === 'pending_approval' ||
-          r.status === 'awaiting_payment' ||
-          r.status === 'active') &&
+        RENTAL_BLOCKING_STATUSES.has(r.status) &&
         startDate < r.endDate &&
         endDate > r.startDate
     );
@@ -2137,13 +2171,21 @@ app.post(
       rentalFeeIdr: quote.rentalFeeIdr,
       securityDepositIdr: quote.securityDepositIdr,
       shippingMethod: quote.shippingMethod,
+      shippingMode,
       destinationCity: quote.destinationCity,
-      deliveryAddress: shippingMethod === 'self_pickup' ? db.settings.pickupAddress : deliveryAddress,
+      deliveryAddress: shippingMode === 'pickup' ? db.settings.pickupAddress : deliveryAddress,
       shippingCostIdr: quote.shippingCostIdr,
       totalDueIdr: quote.totalDueIdr,
-      status: 'pending_approval',
+      status: 'pending_payment',
       paymentStatus: 'unpaid',
       depositStatus: 'pending',
+      paymentMethod: 'bank_transfer',
+      paymentStage,
+      amountPaidIdr: 0,
+      remainingBalanceIdr: quote.totalDueIdr,
+      balanceDueDate: paymentStage === 'dp' ? subtractOneDayIso(quote.startDate) : undefined,
+      preShipPhotos: [],
+      returnPhotos: [],
       notes,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -2155,8 +2197,8 @@ app.post(
       {
         userId: req.user!.id,
         type: 'order',
-        title: `Rental Request Submitted — ${rental.rentalCode}`,
-        message: `Your rental request for "${artwork.title}" (${rental.startDate} to ${rental.endDate}) has been received and awaits curator confirmation.`,
+        title: `Rental Booking Created — ${rental.rentalCode}`,
+        message: `Your ${paymentStage.toUpperCase()} rental request for "${artwork.title}" (${rental.startDate} to ${rental.endDate}) is awaiting manual bank transfer and proof upload.`,
         artworkId: artwork.id,
       },
       broadcastSse
@@ -2168,10 +2210,124 @@ app.post(
       action: 'CREATE_RENTAL',
       targetType: 'rental',
       targetId: rental.id,
-      details: `Requested rental ${rental.rentalCode} for "${artwork.title}" (${rental.startDate} → ${rental.endDate}, ${rental.durationDays}d).`,
+      details: `Requested rental ${rental.rentalCode} (${paymentStage.toUpperCase()}, ${shippingMode}) for "${artwork.title}" (${rental.startDate} → ${rental.endDate}, ${rental.durationDays}d).`,
     });
     await saveDb();
     broadcastSse('artwork:updated', { artworkId: artwork.id });
+    res.json({ rental });
+  }
+);
+
+app.post(
+  '/api/rentals/:id/proof',
+  requireAuth,
+  rateLimit({ windowMs: 60000, max: 20, keyPrefix: 'rental_proof' }),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    if (!Array.isArray(db.rentals)) db.rentals = [];
+    const rental = db.rentals.find((r) => r.id === req.params.id);
+    if (!rental) {
+      res.status(404).json({ error: 'Rental booking not found.' });
+      return;
+    }
+    const isAdmin = req.user!.role === 'owner' || req.user!.role === 'staff';
+    if (!isAdmin && rental.renterId !== req.user!.id) {
+      res.status(403).json({ error: 'You do not have permission to upload proof for this booking.' });
+      return;
+    }
+
+    const stored = await validateAndStoreImage(req.body, 'rental-proof');
+    if (stored.error || !stored.imageUrl) {
+      res.status(400).json({ error: stored.error || 'Failed to upload transfer proof.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    rental.proofUrl = stored.imageUrl;
+    rental.proofUploadedAt = nowIso;
+    rental.updatedAt = nowIso;
+    if (rental.status === 'pending_approval' || rental.status === 'awaiting_payment') {
+      rental.status = 'pending_payment';
+    }
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: isAdmin ? (req.user!.role === 'owner' ? 'owner' : 'staff') : 'buyer',
+      action: 'UPLOAD_RENTAL_PROOF',
+      targetType: 'rental',
+      targetId: rental.id,
+      details: `Uploaded transfer proof for ${rental.rentalCode} (${stored.fileName}).`,
+    });
+    await saveDb();
+    broadcastSse('artwork:updated', { rentalId: rental.id });
+    res.json({ rental, proofUrl: stored.imageUrl });
+  }
+);
+
+app.post(
+  '/api/admin/rentals/:id/photos',
+  requireAdmin('orders'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    if (!Array.isArray(db.rentals)) db.rentals = [];
+    const rental = db.rentals.find((r) => r.id === req.params.id);
+    if (!rental) {
+      res.status(404).json({ error: 'Rental booking not found.' });
+      return;
+    }
+    const kind: 'pre_ship' | 'return' = req.body?.kind === 'return' ? 'return' : 'pre_ship';
+    const stored = await validateAndStoreImage(req.body, 'rental-insp');
+    if (stored.error || !stored.imageUrl) {
+      res.status(400).json({ error: stored.error || 'Failed to upload inspection photo.' });
+      return;
+    }
+
+    if (kind === 'return') {
+      rental.returnPhotos = [...(rental.returnPhotos || []), stored.imageUrl].slice(0, 12);
+    } else {
+      rental.preShipPhotos = [...(rental.preShipPhotos || []), stored.imageUrl].slice(0, 12);
+    }
+    rental.updatedAt = new Date().toISOString();
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: 'UPLOAD_RENTAL_INSPECTION_PHOTO',
+      targetType: 'rental',
+      targetId: rental.id,
+      details: `Added ${kind} inspection photo for ${rental.rentalCode}.`,
+    });
+    await saveDb();
+    res.json({ rental, imageUrl: stored.imageUrl });
+  }
+);
+
+app.delete(
+  '/api/admin/rentals/:id/photos',
+  requireAdmin('orders'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    if (!Array.isArray(db.rentals)) db.rentals = [];
+    const rental = db.rentals.find((r) => r.id === req.params.id);
+    if (!rental) {
+      res.status(404).json({ error: 'Rental booking not found.' });
+      return;
+    }
+    const kind: 'pre_ship' | 'return' = req.body?.kind === 'return' ? 'return' : 'pre_ship';
+    const imageUrl = sanitizeText(req.body?.imageUrl, 300);
+    if (!imageUrl) {
+      res.status(400).json({ error: 'Image URL is required.' });
+      return;
+    }
+    if (kind === 'return') {
+      rental.returnPhotos = (rental.returnPhotos || []).filter((u) => u !== imageUrl);
+    } else {
+      rental.preShipPhotos = (rental.preShipPhotos || []).filter((u) => u !== imageUrl);
+    }
+    rental.updatedAt = new Date().toISOString();
+    await saveDb();
     res.json({ rental });
   }
 );
@@ -2190,21 +2346,66 @@ app.patch(
 
     const allowedStatuses: RentalStatus[] = [
       'pending_approval',
+      'pending_payment',
       'awaiting_payment',
+      'dp_confirmed',
+      'paid_in_full',
+      'packed',
+      'shipped',
       'active',
+      'active_rental',
+      'return_inspection',
       'returned',
+      'completed',
       'cancelled',
     ];
+    const nowIso = new Date().toISOString();
+
     if (req.body?.status !== undefined && allowedStatuses.includes(req.body.status)) {
       rental.status = req.body.status as RentalStatus;
+      if (rental.status === 'shipped' && !rental.shippedAt) {
+        rental.shippedAt = nowIso;
+      }
     }
+
+    const prevPaymentStatus = rental.paymentStatus;
     if (
       req.body?.paymentStatus === 'unpaid' ||
+      req.body?.paymentStatus === 'dp_paid' ||
       req.body?.paymentStatus === 'paid' ||
       req.body?.paymentStatus === 'refunded'
     ) {
       rental.paymentStatus = req.body.paymentStatus;
     }
+
+    if (req.body?.paymentStage === 'dp' || req.body?.paymentStage === 'full') {
+      rental.paymentStage = req.body.paymentStage;
+    }
+
+    if (req.body?.amountPaidIdr !== undefined) {
+      const amt = Math.max(0, Math.round(Number(req.body.amountPaidIdr) || 0));
+      rental.amountPaidIdr = Math.min(amt, rental.totalDueIdr);
+    } else if (rental.paymentStatus === 'paid' && (rental.amountPaidIdr ?? 0) < rental.totalDueIdr) {
+      rental.amountPaidIdr = rental.totalDueIdr;
+    } else if (rental.paymentStatus === 'unpaid') {
+      rental.amountPaidIdr = 0;
+    }
+
+    rental.remainingBalanceIdr = Math.max(0, rental.totalDueIdr - (rental.amountPaidIdr ?? 0));
+
+    if (req.body?.balanceDueDate !== undefined) {
+      const parsedDue = parseIsoDateOnly(req.body.balanceDueDate);
+      rental.balanceDueDate = parsedDue || undefined;
+    }
+
+    if (
+      (rental.paymentStatus === 'dp_paid' || rental.paymentStatus === 'paid') &&
+      prevPaymentStatus !== rental.paymentStatus
+    ) {
+      rental.verifiedBy = req.user!.name;
+      rental.verifiedAt = nowIso;
+    }
+
     if (
       req.body?.depositStatus === 'pending' ||
       req.body?.depositStatus === 'held' ||
@@ -2213,19 +2414,43 @@ app.patch(
     ) {
       rental.depositStatus = req.body.depositStatus;
     }
-    if (req.body?.adminNotes !== undefined) {
-      rental.adminNotes = sanitizeText(req.body.adminNotes, 600) || undefined;
+
+    if (
+      req.body?.shippingMode === 'self_courier' ||
+      req.body?.shippingMode === 'external_cargo' ||
+      req.body?.shippingMode === 'pickup'
+    ) {
+      rental.shippingMode = req.body.shippingMode;
+      rental.shippingMethod = req.body.shippingMode === 'pickup' ? 'self_pickup' : 'cargo_volumetric';
     }
-    rental.updatedAt = new Date().toISOString();
+    if (req.body?.courierName !== undefined) {
+      rental.courierName = sanitizeText(req.body.courierName, 120) || undefined;
+    }
+    if (req.body?.trackingCode !== undefined) {
+      rental.trackingCode = sanitizeText(req.body.trackingCode, 120) || undefined;
+    }
+    if (req.body?.trackingNotes !== undefined) {
+      rental.trackingNotes = sanitizeText(req.body.trackingNotes, 500) || undefined;
+    }
+    if (req.body?.etaText !== undefined) {
+      rental.etaText = sanitizeText(req.body.etaText, 120) || undefined;
+    }
+    if (req.body?.adminNotes !== undefined) {
+      rental.adminNotes = sanitizeText(req.body.adminNotes, 1000) || undefined;
+    }
+    rental.updatedAt = nowIso;
 
     const artwork = db.artworks.find((a) => a.id === rental.artworkId);
     if (artwork && artwork.status !== 'sold' && artwork.status !== 'draft' && artwork.status !== 'archived') {
-      if (rental.status === 'active') {
+      if (RENTAL_OCCUPIED_ARTWORK_STATUSES.has(rental.status)) {
         artwork.status = 'rented';
         artwork.updatedAt = rental.updatedAt;
-      } else if (rental.status === 'returned' || rental.status === 'cancelled') {
+      } else if (RENTAL_RELEASE_STATUSES.has(rental.status)) {
         const anotherActive = db.rentals.some(
-          (r) => r.id !== rental.id && r.artworkId === artwork.id && r.status === 'active'
+          (r) =>
+            r.id !== rental.id &&
+            r.artworkId === artwork.id &&
+            RENTAL_OCCUPIED_ARTWORK_STATUSES.has(r.status)
         );
         if (!anotherActive && artwork.status === 'rented') {
           artwork.status = 'available';
@@ -2234,15 +2459,22 @@ app.patch(
       }
     }
 
+    const balanceMsg =
+      (rental.remainingBalanceIdr ?? 0) > 0
+        ? ` Remaining balance: Rp ${Math.round(rental.remainingBalanceIdr ?? 0).toLocaleString('id-ID')}${
+            rental.balanceDueDate ? ` (due ${rental.balanceDueDate})` : ''
+          }.`
+        : '';
+
     createNotification(
       db,
       {
         userId: rental.renterId,
         type: 'order',
         title: `Rental Update — ${rental.rentalCode}`,
-        message: `Status: ${rental.status.replace(/_/g, ' ')} · Payment: ${rental.paymentStatus} · Deposit: ${rental.depositStatus}.${
-          rental.adminNotes ? ` Note: ${rental.adminNotes}` : ''
-        }`,
+        message: `Status: ${rental.status.replace(/_/g, ' ')} · Payment: ${rental.paymentStatus.replace(/_/g, ' ')} · Deposit: ${rental.depositStatus}.${balanceMsg}${
+          rental.trackingCode ? ` Tracking: ${rental.trackingCode}.` : ''
+        }${rental.adminNotes ? ` Note: ${rental.adminNotes}` : ''}`,
         artworkId: rental.artworkId,
       },
       broadcastSse
@@ -2254,7 +2486,7 @@ app.patch(
       action: 'UPDATE_RENTAL',
       targetType: 'rental',
       targetId: rental.id,
-      details: `Updated ${rental.rentalCode}: status=${rental.status}, payment=${rental.paymentStatus}, deposit=${rental.depositStatus}.`,
+      details: `Updated ${rental.rentalCode}: status=${rental.status}, payment=${rental.paymentStatus}, paid=${rental.amountPaidIdr ?? 0}, deposit=${rental.depositStatus}, mode=${rental.shippingMode || rental.shippingMethod}.`,
     });
     await saveDb();
     broadcastSse('artwork:updated', { artwork, rentalId: rental.id });
@@ -3004,13 +3236,13 @@ app.get('/api/coa-doc/:filename', async (req, res) => {
   res.status(404).send('Certificate document not found.');
 });
 
-async function handleValidatedMediaUpload(
-  req: AuthenticatedRequest,
-  res: express.Response,
-  prefix: 'preview' | 'artwork' | 'editorial' | 'avatar'
-) {
-  const mimeTypeRaw = sanitizeText(req.body?.mimeType, 80).toLowerCase();
-  const base64Input = typeof req.body?.base64Data === 'string' ? req.body.base64Data.trim() : '';
+async function validateAndStoreImage(
+  body: unknown,
+  prefix: 'preview' | 'artwork' | 'editorial' | 'avatar' | 'rental-proof' | 'rental-insp'
+): Promise<{ imageUrl?: string; fileName?: string; ext?: string; sizeBytes?: number; error?: string }> {
+  const payload = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const mimeTypeRaw = sanitizeText(payload.mimeType, 80).toLowerCase();
+  const base64Input = typeof payload.base64Data === 'string' ? payload.base64Data.trim() : '';
   const rawBase64 = base64Input.includes(',') ? base64Input.split(',')[1] || '' : base64Input;
 
   const allowedTypes: Record<string, { ext: string; magic: (buf: Buffer) => boolean }> = {
@@ -3042,29 +3274,24 @@ async function handleValidatedMediaUpload(
 
   const rule = allowedTypes[mimeTypeRaw];
   if (!rule) {
-    res.status(400).json({ error: 'Image must be PNG, WEBP, or JPG.' });
-    return;
+    return { error: 'Image must be PNG, WEBP, or JPG.' };
   }
   if (!rawBase64) {
-    res.status(400).json({ error: 'Uploaded image file is empty.' });
-    return;
+    return { error: 'Uploaded image file is empty.' };
   }
 
   const buffer = Buffer.from(rawBase64, 'base64');
   if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
-    res.status(400).json({ error: 'Image file size limit is 10 MB.' });
-    return;
+    return { error: 'Image file size limit is 10 MB.' };
   }
   if (!rule.magic(buffer)) {
-    res.status(400).json({ error: 'File contents do not match the selected image format.' });
-    return;
+    return { error: 'File contents do not match the selected image format.' };
   }
 
   const fileName = `${prefix}-${crypto.randomBytes(12).toString('hex')}.${rule.ext}`;
   const targetPath = path.resolve(MEDIA_DIR, fileName);
   if (!targetPath.startsWith(MEDIA_DIR + path.sep)) {
-    res.status(400).json({ error: 'Invalid file name.' });
-    return;
+    return { error: 'Invalid file name.' };
   }
 
   const contentTypeMap: Record<string, string> = {
@@ -3078,6 +3305,25 @@ async function handleValidatedMediaUpload(
   fs.mkdirSync(MEDIA_DIR, { recursive: true });
   fs.writeFileSync(targetPath, buffer);
   await saveMediaBlob(fileName, normalizedMime, buffer);
+
+  return {
+    imageUrl: `/api/media/${fileName}`,
+    fileName,
+    ext: rule.ext,
+    sizeBytes: buffer.length,
+  };
+}
+
+async function handleValidatedMediaUpload(
+  req: AuthenticatedRequest,
+  res: express.Response,
+  prefix: 'preview' | 'artwork' | 'editorial' | 'avatar'
+) {
+  const result = await validateAndStoreImage(req.body, prefix);
+  if (result.error || !result.imageUrl || !result.fileName || !result.ext) {
+    res.status(400).json({ error: result.error || 'Failed to upload image.' });
+    return;
+  }
 
   const db = loadDb();
   addAuditLog(db, {
@@ -3093,12 +3339,12 @@ async function handleValidatedMediaUpload(
             ? 'UPLOAD_EDITORIAL_IMAGE'
             : 'UPLOAD_PREVIEW_IMAGE',
     targetType: 'artwork',
-    targetId: fileName,
-    details: `Uploaded ${prefix} photo (${rule.ext.toUpperCase()}, ${(buffer.length / 1024).toFixed(1)} KB).`,
+    targetId: result.fileName,
+    details: `Uploaded ${prefix} photo (${result.ext.toUpperCase()}, ${((result.sizeBytes || 0) / 1024).toFixed(1)} KB).`,
   });
   await saveDb();
 
-  res.json({ imageUrl: `/api/media/${fileName}` });
+  res.json({ imageUrl: result.imageUrl });
 }
 
 app.post(
@@ -3578,6 +3824,22 @@ app.put('/api/admin/settings', requireAdmin('settings'), async (req: Authenticat
   }
   if (Array.isArray(b.paymentMethods)) {
     db.settings.paymentMethods = b.paymentMethods;
+  }
+  if (b.bankTransfer && typeof b.bankTransfer === 'object') {
+    const bt = b.bankTransfer as Record<string, unknown>;
+    db.settings.bankTransfer = {
+      bankName: sanitizeText(bt.bankName, 80),
+      accountNumber: sanitizeText(bt.accountNumber, 80),
+      accountHolder: sanitizeText(bt.accountHolder, 120),
+      whatsappNumber: sanitizeText(bt.whatsappNumber, 40) || undefined,
+      instructions: sanitizeText(bt.instructions, 800) || undefined,
+    };
+  }
+  if (b.defaultRentalDpPercent !== undefined) {
+    const pct = Math.round(Number(b.defaultRentalDpPercent));
+    if (Number.isFinite(pct)) {
+      db.settings.defaultRentalDpPercent = Math.max(10, Math.min(100, pct));
+    }
   }
   if (Array.isArray(b.categories) && b.categories.length > 0) {
     const cleanCats: GalleryCategory[] = [];

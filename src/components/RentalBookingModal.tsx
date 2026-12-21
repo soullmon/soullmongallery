@@ -1,19 +1,33 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarDays, CheckCircle2, MapPin, Truck, X } from 'lucide-react';
+import {
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  Copy,
+  MapPin,
+  ShieldCheck,
+  Truck,
+  Upload,
+  X,
+} from 'lucide-react';
 import { api } from '../api';
 import { useCurrency } from '../currency';
 import type {
   Artwork,
   AuthSessionUser,
   RentalBooking,
+  RentalPaymentStage,
   RentalQuote,
+  RentalShippingMode,
   ShippingMethod,
+  SystemSettings,
 } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
 
 interface RentalBookingModalProps {
   open: boolean;
   artwork: Artwork | null;
+  settings?: SystemSettings | null;
   user: AuthSessionUser | null;
   onClose: () => void;
   onRequireAuth: () => void;
@@ -49,6 +63,7 @@ function addDaysIso(baseDate: Date, days: number): string {
 export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
   open,
   artwork,
+  settings,
   user,
   onClose,
   onRequireAuth,
@@ -63,7 +78,8 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
   const [eventType, setEventType] = useState(EVENT_TYPES[0]);
   const [organization, setOrganization] = useState('');
   const [renterPhone, setRenterPhone] = useState('');
-  const [shippingMethod, setShippingMethod] = useState<ShippingMethod>('cargo_volumetric');
+  const [shippingMode, setShippingMode] = useState<RentalShippingMode>('self_courier');
+  const [paymentStage, setPaymentStage] = useState<RentalPaymentStage>('dp');
   const [destinationCity, setDestinationCity] = useState(CITIES[0]);
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [notes, setNotes] = useState('');
@@ -75,6 +91,15 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
   const [submitError, setSubmitError] = useState('');
   const [confirmedRental, setConfirmedRental] = useState<RentalBooking | null>(null);
 
+  const [proofUploading, setProofUploading] = useState(false);
+  const [proofError, setProofError] = useState('');
+  const [copiedAccount, setCopiedAccount] = useState(false);
+
+  const shippingMethod: ShippingMethod =
+    shippingMode === 'pickup' ? 'self_pickup' : 'cargo_volumetric';
+  const dpPercent = Math.max(10, Math.min(100, settings?.defaultRentalDpPercent ?? 50));
+  const bankInfo = settings?.bankTransfer;
+
   useEffect(() => {
     if (!open || !artwork) return;
     const minDays = Math.max(1, artwork.rental?.minDays || 3);
@@ -85,7 +110,8 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
     setEventType(EVENT_TYPES[0]);
     setOrganization('');
     setRenterPhone('');
-    setShippingMethod('cargo_volumetric');
+    setShippingMode('self_courier');
+    setPaymentStage('dp');
     setDestinationCity(CITIES[0]);
     setDeliveryAddress('');
     setNotes('');
@@ -93,6 +119,8 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
     setQuoteError('');
     setSubmitError('');
     setConfirmedRental(null);
+    setProofError('');
+    setCopiedAccount(false);
 
     let active = true;
     api
@@ -141,6 +169,48 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
   if (!open || !artwork || !artwork.rental?.enabled) return null;
 
   const rental = artwork.rental;
+  const estimatedDpIdr = quote ? Math.round((quote.totalDueIdr * dpPercent) / 100) : 0;
+
+  const handleCopyAccount = async () => {
+    if (!bankInfo?.accountNumber) return;
+    try {
+      await navigator.clipboard.writeText(bankInfo.accountNumber);
+      setCopiedAccount(true);
+      setTimeout(() => setCopiedAccount(false), 1800);
+    } catch {
+      // Clipboard may be unavailable inside some iframes
+    }
+  };
+
+  const handleUploadProof = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !confirmedRental) return;
+    setProofError('');
+    setProofUploading(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === 'string'
+            ? resolve(reader.result)
+            : reject(new Error('Failed to read file.'));
+        reader.onerror = () => reject(new Error('Failed to read file.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await api.uploadRentalProof(confirmedRental.id, {
+        fileName: file.name,
+        mimeType: file.type,
+        base64Data: dataUrl,
+      });
+      setConfirmedRental(res.rental);
+      onCompleted(res.rental);
+    } catch (err) {
+      setProofError(err instanceof Error ? err.message : 'Failed to upload transfer proof.');
+    } finally {
+      setProofUploading(false);
+      e.target.value = '';
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -160,8 +230,10 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
         startDate,
         endDate,
         shippingMethod,
+        shippingMode,
+        paymentStage,
         destinationCity,
-        deliveryAddress: shippingMethod === 'self_pickup' ? 'Studio Self-Pickup' : deliveryAddress,
+        deliveryAddress: shippingMode === 'pickup' ? 'Studio Self-Pickup' : deliveryAddress,
         renterPhone,
         organization,
         eventType,
@@ -176,6 +248,21 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
     }
   };
 
+  const whatsappDigits = (bankInfo?.whatsappNumber || '').replace(/\D/g, '');
+  const transferDueNowIdr = confirmedRental
+    ? confirmedRental.paymentStage === 'dp'
+      ? Math.round((confirmedRental.totalDueIdr * dpPercent) / 100)
+      : confirmedRental.totalDueIdr
+    : 0;
+  const waConfirmHref =
+    confirmedRental && whatsappDigits
+      ? `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
+          `Hello soullmongallery, I just created rental booking ${confirmedRental.rentalCode} for "${confirmedRental.artworkTitle}" (${confirmedRental.startDate} to ${confirmedRental.endDate}). Payment option: ${
+            confirmedRental.paymentStage === 'dp' ? `DP (${dpPercent}%)` : 'Full Payment'
+          }.`
+        )}`
+      : '';
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-6 overflow-y-auto"
@@ -188,7 +275,7 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
           <div>
             <p className="text-[11px] uppercase tracking-widest text-stone-500 flex items-center gap-1.5">
               <CalendarDays className="w-3.5 h-3.5 text-[#1E3A8A]" />
-              Artwork & Decor Rental Request
+              Artwork & Decor Rental · Manual Bank Transfer
             </p>
             <h2 className="font-serif-display uppercase text-xl sm:text-2xl font-semibold text-stone-900">
               {artwork.title}
@@ -206,36 +293,151 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
 
         <div className="p-4 sm:p-6 space-y-6">
           {confirmedRental ? (
-            <div className="border border-emerald-200 bg-emerald-50 p-6 space-y-4">
-              <div className="flex items-center gap-2 text-emerald-900 font-semibold text-sm uppercase">
-                <CheckCircle2 className="w-5 h-5" />
-                Rental Request Submitted
+            <div className="space-y-5 text-xs">
+              <div className="border border-emerald-200 bg-emerald-50 p-5 space-y-3">
+                <div className="flex items-center gap-2 text-emerald-900 font-semibold text-sm uppercase">
+                  <CheckCircle2 className="w-5 h-5" />
+                  Booking Recorded — Pending Bank Transfer
+                </div>
+                <p className="text-stone-700 leading-relaxed">
+                  Please transfer via bank transfer and upload your payment proof below (or from <strong>Authentic → My Artwork Rentals</strong> anytime). Our gallery team will verify your incoming transfer before confirming and preparing the artwork.
+                </p>
+                <div className="bg-white border border-emerald-200 p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-stone-500 block">Reference Code</span>
+                    <strong className="text-stone-900">{confirmedRental.rentalCode}</strong>
+                  </div>
+                  <div>
+                    <span className="text-stone-500 block">Rental Period</span>
+                    <strong className="text-stone-900">
+                      {confirmedRental.startDate} to {confirmedRental.endDate} ({confirmedRental.durationDays} days)
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-stone-500 block">Total Estimate (Incl. Deposit)</span>
+                    <strong className="text-stone-900 tabular-nums">
+                      {formatPrice(confirmedRental.totalDueIdr)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-stone-500 block">
+                      {confirmedRental.paymentStage === 'dp'
+                        ? `Initial DP (${dpPercent}%)`
+                        : 'Full Payment Due'}
+                    </span>
+                    <strong className="text-[#1E3A8A] tabular-nums">
+                      {formatPrice(transferDueNowIdr)}
+                    </strong>
+                    {confirmedRental.balanceDueDate && (
+                      <span className="block text-[11px] text-stone-500 mt-0.5">
+                        Balance due by {confirmedRental.balanceDueDate}
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
-              <p className="text-xs text-stone-700 leading-relaxed">
-                Your rental request for <strong>{confirmedRental.artworkTitle}</strong> has been logged for curatorial approval. Our team will confirm availability, delivery schedule, and payment instructions via email and your Collector Portal.
-              </p>
-              <div className="bg-white border border-emerald-200 p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div>
-                  <span className="text-stone-500 block">Reference Code</span>
-                  <strong className="text-stone-900">{confirmedRental.rentalCode}</strong>
+
+              {/* Manual Bank Transfer Instructions */}
+              <div className="border border-stone-200 bg-[#FBF9F5] p-5 space-y-3">
+                <div className="flex items-center gap-2 text-stone-900 font-semibold uppercase tracking-wider">
+                  <ShieldCheck className="w-4 h-4 text-[#1E3A8A]" />
+                  Bank Transfer Account
                 </div>
-                <div>
-                  <span className="text-stone-500 block">Rental Period</span>
-                  <strong className="text-stone-900">
-                    {confirmedRental.startDate} to {confirmedRental.endDate} ({confirmedRental.durationDays} days)
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-stone-500 block">Total Due (Incl. Refundable Deposit)</span>
-                  <strong className="text-stone-900 tabular-nums">
-                    {formatPrice(confirmedRental.totalDueIdr)}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-stone-500 block">Current Status</span>
-                  <strong className="text-[#1E3A8A]">Pending Approval</strong>
-                </div>
+                {bankInfo?.accountNumber ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-stone-200 p-3">
+                      <div>
+                        <p className="text-[11px] uppercase text-stone-500">{bankInfo.bankName}</p>
+                        <p className="text-base font-bold text-stone-900 tabular-nums tracking-wide">
+                          {bankInfo.accountNumber}
+                        </p>
+                        <p className="text-stone-600">a/n {bankInfo.accountHolder}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCopyAccount}
+                        className="inline-flex items-center gap-1.5 border border-stone-300 px-3 py-1.5 text-[11px] font-medium hover:bg-stone-100"
+                      >
+                        {copiedAccount ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-700" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            Copy No.
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    {bankInfo.instructions && (
+                      <p className="text-stone-600 whitespace-pre-line leading-relaxed">
+                        {bankInfo.instructions}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-stone-600">
+                    Bank account details will be sent by our gallery team shortly via WhatsApp or email ({settings?.orderEmail || 'order@soullmongallery.com'}). Include reference code <strong>{confirmedRental.rentalCode}</strong> in your transfer memo.
+                  </p>
+                )}
               </div>
+
+              {/* Upload Proof */}
+              <div className="border border-stone-200 p-5 space-y-3">
+                <p className="font-semibold uppercase tracking-wider text-stone-900">
+                  Upload Transfer Proof (Optional Now)
+                </p>
+                {confirmedRental.proofUrl ? (
+                  <div className="flex flex-wrap items-center gap-4">
+                    <img
+                      src={confirmedRental.proofUrl}
+                      alt="Uploaded transfer proof"
+                      className="w-24 h-24 object-cover border border-stone-200"
+                    />
+                    <div className="space-y-1">
+                      <p className="font-medium text-emerald-800">
+                        Proof uploaded — awaiting gallery verification.
+                      </p>
+                      <a
+                        href={confirmedRental.proofUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[#1E3A8A] hover:underline"
+                      >
+                        View full image
+                      </a>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-2 border border-[#1C1917] bg-white px-4 py-2 text-xs font-semibold uppercase tracking-wider cursor-pointer hover:bg-stone-100">
+                      <Upload className="w-3.5 h-3.5" />
+                      {proofUploading ? 'Uploading...' : 'Select Proof Image'}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        disabled={proofUploading}
+                        onChange={handleUploadProof}
+                      />
+                    </label>
+                    {waConfirmHref && (
+                      <a
+                        href={waConfirmHref}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 border border-emerald-700 text-emerald-800 px-4 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-emerald-50"
+                      >
+                        Confirm via WhatsApp
+                      </a>
+                    )}
+                  </div>
+                )}
+                {proofError && <p className="text-red-700">{proofError}</p>}
+              </div>
+
               <div className="flex justify-end">
                 <button
                   type="button"
@@ -356,43 +558,99 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
                 </div>
               </div>
 
-              {/* Contact & Logistics */}
-              <div className="space-y-3 border-t border-stone-200 pt-4">
+              {/* Payment Plan */}
+              <div className="space-y-2.5 border-t border-stone-200 pt-4">
                 <p className="font-semibold uppercase tracking-wider text-stone-800">
-                  Delivery & Contact Details
+                  Payment Plan (Manual Bank Transfer)
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={() => setShippingMethod('cargo_volumetric')}
-                    className={`border p-3 text-left flex items-start gap-2.5 transition-colors ${
-                      shippingMethod === 'cargo_volumetric'
+                    onClick={() => setPaymentStage('dp')}
+                    className={`border p-3 text-left transition-colors ${
+                      paymentStage === 'dp'
+                        ? 'border-[#1E3A8A] bg-blue-50/40'
+                        : 'border-stone-200 hover:bg-stone-50'
+                    }`}
+                  >
+                    <p className="font-semibold text-stone-900">
+                      Down Payment (DP {dpPercent}%)
+                    </p>
+                    <p className="text-[11px] text-stone-500 mt-0.5">
+                      Reserve dates now; remaining balance due H-1 before delivery/pickup.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentStage('full')}
+                    className={`border p-3 text-left transition-colors ${
+                      paymentStage === 'full'
+                        ? 'border-[#1E3A8A] bg-blue-50/40'
+                        : 'border-stone-200 hover:bg-stone-50'
+                    }`}
+                  >
+                    <p className="font-semibold text-stone-900">Full Payment (100%)</p>
+                    <p className="text-[11px] text-stone-500 mt-0.5">
+                      Settle rental fee, refundable deposit & delivery in one transfer.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* Contact & Logistics */}
+              <div className="space-y-3 border-t border-stone-200 pt-4">
+                <p className="font-semibold uppercase tracking-wider text-stone-800">
+                  Delivery Mode & Contact Details
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShippingMode('self_courier')}
+                    className={`border p-3 text-left flex items-start gap-2 transition-colors ${
+                      shippingMode === 'self_courier'
                         ? 'border-[#1E3A8A] bg-blue-50/40'
                         : 'border-stone-200 hover:bg-stone-50'
                     }`}
                   >
                     <Truck className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" />
                     <div>
-                      <p className="font-semibold text-stone-900">Art Freight Delivery</p>
+                      <p className="font-semibold text-stone-900">Gallery Courier</p>
                       <p className="text-[11px] text-stone-500">
-                        Quoted automatically by artwork dimensions
+                        Internal van / fragile in-city handling
                       </p>
                     </div>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShippingMethod('self_pickup')}
-                    className={`border p-3 text-left flex items-start gap-2.5 transition-colors ${
-                      shippingMethod === 'self_pickup'
+                    onClick={() => setShippingMode('external_cargo')}
+                    className={`border p-3 text-left flex items-start gap-2 transition-colors ${
+                      shippingMode === 'external_cargo'
+                        ? 'border-[#1E3A8A] bg-blue-50/40'
+                        : 'border-stone-200 hover:bg-stone-50'
+                    }`}
+                  >
+                    <Truck className="w-4 h-4 text-stone-700 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold text-stone-900">External Cargo</p>
+                      <p className="text-[11px] text-stone-500">
+                        Out-of-city fragile freight
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShippingMode('pickup')}
+                    className={`border p-3 text-left flex items-start gap-2 transition-colors ${
+                      shippingMode === 'pickup'
                         ? 'border-[#1E3A8A] bg-blue-50/40'
                         : 'border-stone-200 hover:bg-stone-50'
                     }`}
                   >
                     <MapPin className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" />
                     <div>
-                      <p className="font-semibold text-stone-900">Studio Self-Pickup</p>
+                      <p className="font-semibold text-stone-900">Self-Pickup</p>
                       <p className="text-[11px] text-stone-500">
-                        Free collection at Soullmon Studio
+                        Free collection at studio
                       </p>
                     </div>
                   </button>
@@ -410,7 +668,7 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
                       className="w-full border border-stone-300 bg-white px-3 py-2 focus:outline-none focus:border-[#1E3A8A]"
                     />
                   </div>
-                  {shippingMethod === 'cargo_volumetric' && (
+                  {shippingMode !== 'pickup' && (
                     <div>
                       <label className="block text-stone-600 font-medium mb-1">Destination Area</label>
                       <select
@@ -428,7 +686,7 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
                   )}
                 </div>
 
-                {shippingMethod === 'cargo_volumetric' && (
+                {shippingMode !== 'pickup' && (
                   <div>
                     <label className="block text-stone-600 font-medium mb-1">Delivery Address</label>
                     <textarea
@@ -479,16 +737,22 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
                     </div>
                     <div className="flex justify-between">
                       <span>
-                        {shippingMethod === 'self_pickup' ? 'Studio Self-Pickup' : 'Estimated Delivery'}
+                        {shippingMode === 'pickup' ? 'Studio Self-Pickup' : 'Estimated Delivery'}
                       </span>
                       <span className="font-medium text-stone-900">
                         {formatPrice(quote.shippingCostIdr)}
                       </span>
                     </div>
                     <div className="flex justify-between pt-2 border-t border-stone-300 text-sm font-semibold text-stone-900">
-                      <span>Total Due Upon Approval</span>
+                      <span>Total Estimate</span>
                       <span>{formatPrice(quote.totalDueIdr)}</span>
                     </div>
+                    {paymentStage === 'dp' && (
+                      <div className="flex justify-between text-xs font-semibold text-[#1E3A8A]">
+                        <span>Estimated DP ({dpPercent}%) due to book</span>
+                        <span>{formatPrice(estimatedDpIdr)}</span>
+                      </div>
+                    )}
                   </div>
                 ) : null}
               </div>
@@ -502,7 +766,7 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
               {!user ? (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-stone-200 bg-stone-50 p-4">
                   <p className="text-stone-700">
-                    Sign in to your collector account to submit a rental booking and track approval status.
+                    Sign in to your collector account to create a booking, view transfer instructions, and upload proof.
                   </p>
                   <button
                     type="button"
@@ -526,7 +790,7 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
                     disabled={submitting || quoteLoading || !quote}
                     className="bg-[#1C1917] text-white px-6 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] disabled:opacity-40 transition-colors"
                   >
-                    {submitting ? 'Submitting...' : 'Submit Rental Request'}
+                    {submitting ? 'Creating Booking...' : 'Create Booking & See Transfer Info'}
                   </button>
                 </div>
               )}

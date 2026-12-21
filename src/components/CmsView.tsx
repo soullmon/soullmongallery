@@ -3792,6 +3792,143 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                   </div>
                 </div>
 
+                {/* Manual Bank Transfer & Rental DP Settings */}
+                <div className="pt-4 border-t border-stone-200 space-y-3">
+                  <p className="font-semibold text-xs uppercase tracking-wider text-stone-800">
+                    Manual Bank Transfer & Rental DP Settings
+                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-stone-600 mb-1">Bank Name</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. BCA"
+                        value={settingsDraft.bankTransfer?.bankName || ''}
+                        onChange={(e) =>
+                          setSettingsDraft({
+                            ...settingsDraft,
+                            bankTransfer: {
+                              bankName: e.target.value,
+                              accountNumber: settingsDraft.bankTransfer?.accountNumber || '',
+                              accountHolder: settingsDraft.bankTransfer?.accountHolder || '',
+                              whatsappNumber: settingsDraft.bankTransfer?.whatsappNumber || '',
+                              instructions: settingsDraft.bankTransfer?.instructions || '',
+                            },
+                          })
+                        }
+                        className="w-full border border-stone-300 px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-stone-600 mb-1">Account Number</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. 1234567890"
+                        value={settingsDraft.bankTransfer?.accountNumber || ''}
+                        onChange={(e) =>
+                          setSettingsDraft({
+                            ...settingsDraft,
+                            bankTransfer: {
+                              bankName: settingsDraft.bankTransfer?.bankName || '',
+                              accountNumber: e.target.value,
+                              accountHolder: settingsDraft.bankTransfer?.accountHolder || '',
+                              whatsappNumber: settingsDraft.bankTransfer?.whatsappNumber || '',
+                              instructions: settingsDraft.bankTransfer?.instructions || '',
+                            },
+                          })
+                        }
+                        className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-stone-600 mb-1">Account Holder</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Soullmon Gallery"
+                        value={settingsDraft.bankTransfer?.accountHolder || ''}
+                        onChange={(e) =>
+                          setSettingsDraft({
+                            ...settingsDraft,
+                            bankTransfer: {
+                              bankName: settingsDraft.bankTransfer?.bankName || '',
+                              accountNumber: settingsDraft.bankTransfer?.accountNumber || '',
+                              accountHolder: e.target.value,
+                              whatsappNumber: settingsDraft.bankTransfer?.whatsappNumber || '',
+                              instructions: settingsDraft.bankTransfer?.instructions || '',
+                            },
+                          })
+                        }
+                        className="w-full border border-stone-300 px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-stone-600 mb-1">Default Rental DP (%)</label>
+                      <input
+                        type="number"
+                        min={10}
+                        max={100}
+                        value={settingsDraft.defaultRentalDpPercent ?? 50}
+                        onChange={(e) =>
+                          setSettingsDraft({
+                            ...settingsDraft,
+                            defaultRentalDpPercent: Math.max(
+                              10,
+                              Math.min(100, Number(e.target.value) || 50)
+                            ),
+                          })
+                        }
+                        className="w-full border border-stone-300 px-3 py-2 tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-stone-600 mb-1">
+                        WhatsApp Admin (for confirmation)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. 628123456789"
+                        value={settingsDraft.bankTransfer?.whatsappNumber || ''}
+                        onChange={(e) =>
+                          setSettingsDraft({
+                            ...settingsDraft,
+                            bankTransfer: {
+                              bankName: settingsDraft.bankTransfer?.bankName || '',
+                              accountNumber: settingsDraft.bankTransfer?.accountNumber || '',
+                              accountHolder: settingsDraft.bankTransfer?.accountHolder || '',
+                              whatsappNumber: e.target.value,
+                              instructions: settingsDraft.bankTransfer?.instructions || '',
+                            },
+                          })
+                        }
+                        className="w-full border border-stone-300 px-3 py-2"
+                      />
+                    </div>
+                    <div className="md:col-span-2 lg:col-span-3">
+                      <label className="block text-stone-600 mb-1">
+                        Transfer Instructions (Optional, multiline)
+                      </label>
+                      <textarea
+                        rows={2}
+                        placeholder="e.g. Include your booking code in the transfer description and upload proof."
+                        value={settingsDraft.bankTransfer?.instructions || ''}
+                        onChange={(e) =>
+                          setSettingsDraft({
+                            ...settingsDraft,
+                            bankTransfer: {
+                              bankName: settingsDraft.bankTransfer?.bankName || '',
+                              accountNumber: settingsDraft.bankTransfer?.accountNumber || '',
+                              accountHolder: settingsDraft.bankTransfer?.accountHolder || '',
+                              whatsappNumber: settingsDraft.bankTransfer?.whatsappNumber || '',
+                              instructions: e.target.value,
+                            },
+                          })
+                        }
+                        className="w-full border border-stone-300 px-3 py-2 leading-relaxed resize-y"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-stone-200">
                   <div>
                     <label className="block text-stone-600 mb-1">Primary Gallery Domain</label>

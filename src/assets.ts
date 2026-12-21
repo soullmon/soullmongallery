@@ -231,10 +231,31 @@ export const ARTWORK_STATUS_LABEL: Record<string, string> = {
 
 export const RENTAL_STATUS_LABEL: Record<string, string> = {
   pending_approval: 'Pending Approval',
+  pending_payment: 'Pending Payment',
   awaiting_payment: 'Awaiting Payment',
+  dp_confirmed: 'DP Confirmed',
+  paid_in_full: 'Paid in Full',
+  packed: 'Packed & Ready',
+  shipped: 'Shipped / In Transit',
   active: 'Active Rental',
+  active_rental: 'Active Rental',
+  return_inspection: 'Return Inspection',
   returned: 'Returned',
+  completed: 'Completed',
   cancelled: 'Cancelled',
+};
+
+export const RENTAL_PAYMENT_STATUS_LABEL: Record<string, string> = {
+  unpaid: 'Unpaid',
+  dp_paid: 'DP Paid',
+  paid: 'Paid in Full',
+  refunded: 'Refunded',
+};
+
+export const RENTAL_SHIPPING_MODE_LABEL: Record<string, string> = {
+  self_courier: 'Gallery Courier / Van',
+  external_cargo: 'External Fragile Cargo',
+  pickup: 'Studio Self-Pickup',
 };
 
 export const AUCTION_STATUS_LABEL: Record<string, string> = {

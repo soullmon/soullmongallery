@@ -12,7 +12,9 @@ import type {
   PublicCollectorEntry,
   ReadinessReport,
   RentalBooking,
+  RentalPaymentStage,
   RentalQuote,
+  RentalShippingMode,
   RentalStatus,
   ResolvedPreviewMode,
   RoomWallPreset,
@@ -400,6 +402,8 @@ export const api = {
     startDate: string;
     endDate: string;
     shippingMethod: ShippingMethod;
+    shippingMode?: RentalShippingMode;
+    paymentStage?: RentalPaymentStage;
     destinationCity: string;
     deliveryAddress: string;
     renterPhone: string;
@@ -411,6 +415,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  uploadRentalProof: (
+    rentalId: string,
+    payload: { fileName: string; mimeType: string; base64Data: string }
+  ) =>
+    apiRequest<{ rental: RentalBooking; proofUrl: string }>(
+      `/api/rentals/${encodeURIComponent(rentalId)}/proof`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 
   // --- Admin CMS APIs ---
   adminOverview: () =>
@@ -578,8 +594,16 @@ export const api = {
     id: string,
     payload: {
       status?: RentalStatus;
-      paymentStatus?: 'unpaid' | 'paid' | 'refunded';
+      paymentStatus?: 'unpaid' | 'dp_paid' | 'paid' | 'refunded';
+      paymentStage?: RentalPaymentStage;
+      amountPaidIdr?: number;
+      balanceDueDate?: string;
       depositStatus?: 'pending' | 'held' | 'refunded' | 'forfeited';
+      shippingMode?: RentalShippingMode;
+      courierName?: string;
+      trackingCode?: string;
+      trackingNotes?: string;
+      etaText?: string;
       adminNotes?: string;
     }
   ) =>
@@ -588,6 +612,37 @@ export const api = {
       body: JSON.stringify(payload),
       tokenMode: 'admin',
     }),
+
+  adminUploadRentalPhoto: (
+    id: string,
+    payload: {
+      kind: 'pre_ship' | 'return';
+      fileName: string;
+      mimeType: string;
+      base64Data: string;
+    }
+  ) =>
+    apiRequest<{ rental: RentalBooking; imageUrl: string }>(
+      `/api/admin/rentals/${encodeURIComponent(id)}/photos`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        tokenMode: 'admin',
+      }
+    ),
+
+  adminDeleteRentalPhoto: (
+    id: string,
+    payload: { kind: 'pre_ship' | 'return'; imageUrl: string }
+  ) =>
+    apiRequest<{ rental: RentalBooking }>(
+      `/api/admin/rentals/${encodeURIComponent(id)}/photos`,
+      {
+        method: 'DELETE',
+        body: JSON.stringify(payload),
+        tokenMode: 'admin',
+      }
+    ),
 
   adminSendOrderPaymentInstructions: (
     id: string,

@@ -225,10 +225,21 @@ export interface Order {
 
 export type RentalStatus =
   | 'pending_approval'
+  | 'pending_payment'
   | 'awaiting_payment'
+  | 'dp_confirmed'
+  | 'paid_in_full'
+  | 'packed'
+  | 'shipped'
   | 'active'
+  | 'active_rental'
+  | 'return_inspection'
   | 'returned'
+  | 'completed'
   | 'cancelled';
+
+export type RentalPaymentStage = 'dp' | 'full';
+export type RentalShippingMode = 'self_courier' | 'external_cargo' | 'pickup';
 
 export interface RentalQuote {
   artworkId: string;
@@ -269,8 +280,25 @@ export interface RentalBooking {
   shippingCostIdr: number;
   totalDueIdr: number;
   status: RentalStatus;
-  paymentStatus: 'unpaid' | 'paid' | 'refunded';
+  paymentStatus: 'unpaid' | 'dp_paid' | 'paid' | 'refunded';
   depositStatus: 'pending' | 'held' | 'refunded' | 'forfeited';
+  paymentMethod?: 'bank_transfer';
+  paymentStage?: RentalPaymentStage;
+  amountPaidIdr?: number;
+  remainingBalanceIdr?: number;
+  balanceDueDate?: string;
+  proofUrl?: string;
+  proofUploadedAt?: string;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  shippingMode?: RentalShippingMode;
+  courierName?: string;
+  trackingCode?: string;
+  trackingNotes?: string;
+  etaText?: string;
+  preShipPhotos?: string[];
+  returnPhotos?: string[];
+  shippedAt?: string;
   notes?: string;
   adminNotes?: string;
   createdAt: string;
@@ -337,6 +365,14 @@ export interface SystemSettings {
   categories: GalleryCategory[];
   categoryPreviewModes?: Record<string, ResolvedPreviewMode>;
   roomWalls?: RoomWallPreset[];
+  bankTransfer?: {
+    bankName: string;
+    accountNumber: string;
+    accountHolder: string;
+    whatsappNumber?: string;
+    instructions?: string;
+  };
+  defaultRentalDpPercent?: number;
 }
 
 export interface UserNotification {

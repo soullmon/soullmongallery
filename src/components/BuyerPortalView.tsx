@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
-import { Bell, Award, PackageCheck, ShieldCheck, Printer, CheckCircle2, CalendarDays } from 'lucide-react';
+import { Bell, Award, PackageCheck, ShieldCheck, Printer, CheckCircle2, CalendarDays, Upload } from 'lucide-react';
 import { api } from '../api';
-import { formatDateTime, RENTAL_STATUS_LABEL } from '../assets';
+import {
+  formatDateTime,
+  RENTAL_PAYMENT_STATUS_LABEL,
+  RENTAL_SHIPPING_MODE_LABEL,
+  RENTAL_STATUS_LABEL,
+} from '../assets';
 import { useCurrency } from '../currency';
 import type {
   Artwork,
@@ -26,6 +31,7 @@ interface BuyerPortalViewProps {
   onRequireAuth: () => void;
   onMarkNotificationsRead: () => void;
   onSettleAuctionOrder: (order: Order, artwork: Artwork) => void;
+  onRentalUpdated?: () => void;
 }
 
 export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
@@ -40,12 +46,47 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
   onRequireAuth,
   onMarkNotificationsRead,
   onSettleAuctionOrder,
+  onRentalUpdated,
 }) => {
   const { formatPrice } = useCurrency();
   const [certQuery, setCertQuery] = useState('COA-SG-2023-001');
   const [certResult, setCertResult] = useState<Awaited<ReturnType<typeof api.verifyCoa>> | null>(null);
   const [certError, setCertError] = useState('');
   const [verifying, setVerifying] = useState(false);
+  const [uploadingProofId, setUploadingProofId] = useState<string | null>(null);
+  const [proofError, setProofError] = useState('');
+
+  const handleUploadRentalProof = async (
+    rentalId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setProofError('');
+    setUploadingProofId(rentalId);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === 'string'
+            ? resolve(reader.result)
+            : reject(new Error('Failed to read file.'));
+        reader.onerror = () => reject(new Error('Failed to read file.'));
+        reader.readAsDataURL(file);
+      });
+      await api.uploadRentalProof(rentalId, {
+        fileName: file.name,
+        mimeType: file.type,
+        base64Data: dataUrl,
+      });
+      onRentalUpdated?.();
+    } catch (err) {
+      setProofError(err instanceof Error ? err.message : 'Failed to upload transfer proof.');
+    } finally {
+      setUploadingProofId(null);
+      e.target.value = '';
+    }
+  };
 
   const handleVerifyCoa = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -235,53 +276,156 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                 My Artwork Rentals
               </h2>
 
+              {proofError && (
+                <p className="text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-2">
+                  {proofError}
+                </p>
+              )}
+
               {rentals.length === 0 ? (
                 <p className="text-sm text-stone-500">
                   No artwork or decor rentals requested yet.
                 </p>
               ) : (
                 <div className="space-y-4">
-                  {rentals.map((rental) => (
-                    <div key={rental.id} className="border border-stone-200 p-4 sm:p-5 space-y-3">
-                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 border-b border-stone-100 pb-3">
-                        <div className="min-w-0">
-                          <p className="text-xs text-stone-500">
-                            {rental.rentalCode} · {rental.startDate} to {rental.endDate} ({rental.durationDays} days)
-                          </p>
-                          <h3 className="font-serif-display uppercase text-lg sm:text-xl font-semibold text-stone-900 mt-0.5">
-                            {rental.artworkTitle}
-                          </h3>
+                  {rentals.map((rental) => {
+                    const paidIdr = rental.amountPaidIdr ?? (rental.paymentStatus === 'paid' ? rental.totalDueIdr : 0);
+                    const remainingIdr = rental.remainingBalanceIdr ?? Math.max(0, rental.totalDueIdr - paidIdr);
+                    const modeKey =
+                      rental.shippingMode ||
+                      (rental.shippingMethod === 'self_pickup' ? 'pickup' : 'self_courier');
+                    const needsPayment = rental.paymentStatus === 'unpaid' || rental.paymentStatus === 'dp_paid';
+                    return (
+                      <div key={rental.id} className="border border-stone-200 p-4 sm:p-5 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 border-b border-stone-100 pb-3">
+                          <div className="min-w-0">
+                            <p className="text-xs text-stone-500">
+                              {rental.rentalCode} · {rental.startDate} to {rental.endDate} ({rental.durationDays} days)
+                            </p>
+                            <h3 className="font-serif-display uppercase text-lg sm:text-xl font-semibold text-stone-900 mt-0.5">
+                              {rental.artworkTitle}
+                            </h3>
+                          </div>
+                          <div className="sm:text-right shrink-0 tabular-nums">
+                            <p className="font-sans text-base sm:text-lg font-semibold text-stone-900">
+                              {formatPrice(rental.totalDueIdr)}
+                            </p>
+                            <p className="text-xs font-medium text-[#1E3A8A]">
+                              {RENTAL_STATUS_LABEL[rental.status] || rental.status}
+                            </p>
+                          </div>
                         </div>
-                        <div className="sm:text-right shrink-0 tabular-nums">
-                          <p className="font-sans text-base sm:text-lg font-semibold text-stone-900">
-                            {formatPrice(rental.totalDueIdr)}
-                          </p>
-                          <p className="text-xs font-medium text-[#1E3A8A]">
-                            {RENTAL_STATUS_LABEL[rental.status] || rental.status}
-                          </p>
-                        </div>
-                      </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-stone-600 tabular-nums">
-                        <div>
-                          <strong>Payment:</strong> {rental.paymentStatus} ·{' '}
-                          <strong>Deposit:</strong> {rental.depositStatus} ({formatPrice(rental.securityDepositIdr)})
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-stone-600 tabular-nums">
+                          <div>
+                            <strong>Payment:</strong>{' '}
+                            {RENTAL_PAYMENT_STATUS_LABEL[rental.paymentStatus] || rental.paymentStatus}{' '}
+                            · <strong>Paid:</strong> {formatPrice(paidIdr)}
+                          </div>
+                          <div>
+                            <strong>Deposit:</strong> {rental.depositStatus} ({formatPrice(rental.securityDepositIdr)})
+                          </div>
+                          {remainingIdr > 0 && (
+                            <div className="text-amber-900 font-medium">
+                              <strong>Remaining:</strong> {formatPrice(remainingIdr)}
+                              {rental.balanceDueDate ? ` (due ${rental.balanceDueDate})` : ''}
+                            </div>
+                          )}
+                          <div>
+                            <strong>Delivery:</strong> {RENTAL_SHIPPING_MODE_LABEL[modeKey]}
+                            {rental.courierName ? ` — ${rental.courierName}` : ''}
+                          </div>
+                          {(rental.trackingCode || rental.etaText) && (
+                            <div className="sm:col-span-2 text-stone-700">
+                              {rental.trackingCode && (
+                                <>
+                                  <strong>Tracking:</strong> {rental.trackingCode}{' '}
+                                </>
+                              )}
+                              {rental.etaText && (
+                                <>
+                                  <strong>ETA:</strong> {rental.etaText}
+                                </>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <div>
-                          <strong>Delivery:</strong>{' '}
-                          {rental.shippingMethod === 'self_pickup'
-                            ? 'Studio Self-Pickup'
-                            : `Art Freight (${rental.destinationCity})`}
-                        </div>
-                      </div>
 
-                      {rental.adminNotes && (
-                        <p className="text-xs text-stone-700 bg-[#FBF9F5] border border-stone-200 px-3 py-2">
-                          <strong>Gallery Note:</strong> {rental.adminNotes}
-                        </p>
-                      )}
-                    </div>
-                  ))}
+                        {needsPayment && settings?.bankTransfer?.accountNumber && (
+                          <div className="text-xs bg-[#FBF9F5] border border-stone-200 px-3 py-2 text-stone-700">
+                            <strong>Bank Transfer:</strong> {settings.bankTransfer.bankName}{' '}
+                            <span className="tabular-nums font-semibold">
+                              {settings.bankTransfer.accountNumber}
+                            </span>{' '}
+                            (a/n {settings.bankTransfer.accountHolder})
+                          </div>
+                        )}
+
+                        {rental.trackingNotes && (
+                          <p className="text-xs text-stone-600">
+                            <strong>Delivery Note:</strong> {rental.trackingNotes}
+                          </p>
+                        )}
+
+                        {rental.adminNotes && (
+                          <p className="text-xs text-stone-700 bg-[#FBF9F5] border border-stone-200 px-3 py-2">
+                            <strong>Gallery Note:</strong> {rental.adminNotes}
+                          </p>
+                        )}
+
+                        {/* Proof Upload / Preview */}
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                          {rental.proofUrl && (
+                            <a
+                              href={rental.proofUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-xs font-medium text-[#1E3A8A] hover:underline"
+                            >
+                              View Uploaded Proof
+                            </a>
+                          )}
+                          {needsPayment && (
+                            <label className="inline-flex items-center gap-1.5 border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 cursor-pointer hover:bg-stone-50">
+                              <Upload className="w-3.5 h-3.5" />
+                              {uploadingProofId === rental.id
+                                ? 'Uploading...'
+                                : rental.proofUrl
+                                  ? 'Replace Transfer Proof'
+                                  : 'Upload Transfer Proof'}
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                className="hidden"
+                                disabled={uploadingProofId === rental.id}
+                                onChange={(e) => handleUploadRentalProof(rental.id, e)}
+                              />
+                            </label>
+                          )}
+                        </div>
+
+                        {/* Pre-ship condition inspection photos */}
+                        {(rental.preShipPhotos?.length || 0) > 0 && (
+                          <div className="pt-2 border-t border-stone-100 space-y-1.5">
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                              Pre-Shipment Condition Photos
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {rental.preShipPhotos!.map((url) => (
+                                <a key={url} href={url} target="_blank" rel="noreferrer">
+                                  <img
+                                    src={url}
+                                    alt="Pre-shipment condition"
+                                    className="w-16 h-16 object-cover border border-stone-200 hover:border-[#1E3A8A]"
+                                  />
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </section>
