@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Bell, Award, PackageCheck, ShieldCheck, Printer, CheckCircle2 } from 'lucide-react';
+import { Bell, Award, PackageCheck, ShieldCheck, Printer, CheckCircle2, CalendarDays } from 'lucide-react';
 import { api } from '../api';
-import { formatDateTime } from '../assets';
+import { formatDateTime, RENTAL_STATUS_LABEL } from '../assets';
 import { useCurrency } from '../currency';
 import type {
   Artwork,
@@ -9,6 +9,7 @@ import type {
   DepositRecord,
   EditorialContent,
   Order,
+  RentalBooking,
   SystemSettings,
   UserNotification,
 } from '../../shared/types';
@@ -20,6 +21,7 @@ interface BuyerPortalViewProps {
   settings?: SystemSettings;
   deposits: DepositRecord[];
   orders: Order[];
+  rentals?: RentalBooking[];
   notifications: UserNotification[];
   onRequireAuth: () => void;
   onMarkNotificationsRead: () => void;
@@ -33,6 +35,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
   settings,
   deposits,
   orders,
+  rentals = [],
   notifications,
   onRequireAuth,
   onMarkNotificationsRead,
@@ -64,25 +67,18 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
       <div className="border-b border-stone-200 pb-5 sm:pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-[11px] sm:text-xs uppercase tracking-widest text-stone-500">
-            Collector Portal, Tracking & Verification
+            {user ? 'Collector Portal, Tracking & Verification' : 'Archive & Authenticity'}
           </p>
           <h1 className="font-serif-display uppercase text-2xl sm:text-3xl font-semibold text-stone-900 mt-1">
-            Notifications, Deposits & Order History
+            {user
+              ? 'Orders, Rentals, Deposits & Notifications'
+              : 'Certificate of Authenticity Verification'}
           </h1>
         </div>
-        {!user && (
-          <button
-            type="button"
-            onClick={onRequireAuth}
-            className="w-full sm:w-auto bg-[#1C1917] text-white px-5 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A]"
-          >
-            Sign In
-          </button>
-        )}
       </div>
 
       {/* Buyer Authenticated Workspace */}
-      {user ? (
+      {user && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* Left: Notifications & Bid Bond Deposits */}
           <div className="lg:col-span-5 space-y-6 sm:space-y-8">
@@ -155,8 +151,8 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
             </section>
           </div>
 
-          {/* Right: Orders & Fulfillment */}
-          <div className="lg:col-span-7">
+          {/* Right: Orders & Fulfillment + Rentals */}
+          <div className="lg:col-span-7 space-y-6 sm:space-y-8">
             <section className="bg-white border border-stone-200 p-4 sm:p-6 space-y-5">
               <h2 className="font-semibold text-sm uppercase flex items-center gap-2 text-stone-900 border-b border-stone-200 pb-3">
                 <PackageCheck className="w-4 h-4 text-[#1E3A8A]" />
@@ -232,17 +228,68 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                 </div>
               )}
             </section>
+
+            <section className="bg-white border border-stone-200 p-4 sm:p-6 space-y-5">
+              <h2 className="font-semibold text-sm uppercase flex items-center gap-2 text-stone-900 border-b border-stone-200 pb-3">
+                <CalendarDays className="w-4 h-4 text-[#1E3A8A]" />
+                My Artwork Rentals
+              </h2>
+
+              {rentals.length === 0 ? (
+                <p className="text-sm text-stone-500">
+                  No artwork or decor rentals requested yet.
+                </p>
+              ) : (
+                <div className="space-y-4">
+                  {rentals.map((rental) => (
+                    <div key={rental.id} className="border border-stone-200 p-4 sm:p-5 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 border-b border-stone-100 pb-3">
+                        <div className="min-w-0">
+                          <p className="text-xs text-stone-500">
+                            {rental.rentalCode} · {rental.startDate} to {rental.endDate} ({rental.durationDays} days)
+                          </p>
+                          <h3 className="font-serif-display uppercase text-lg sm:text-xl font-semibold text-stone-900 mt-0.5">
+                            {rental.artworkTitle}
+                          </h3>
+                        </div>
+                        <div className="sm:text-right shrink-0 tabular-nums">
+                          <p className="font-sans text-base sm:text-lg font-semibold text-stone-900">
+                            {formatPrice(rental.totalDueIdr)}
+                          </p>
+                          <p className="text-xs font-medium text-[#1E3A8A]">
+                            {RENTAL_STATUS_LABEL[rental.status] || rental.status}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-stone-600 tabular-nums">
+                        <div>
+                          <strong>Payment:</strong> {rental.paymentStatus} ·{' '}
+                          <strong>Deposit:</strong> {rental.depositStatus} ({formatPrice(rental.securityDepositIdr)})
+                        </div>
+                        <div>
+                          <strong>Delivery:</strong>{' '}
+                          {rental.shippingMethod === 'self_pickup'
+                            ? 'Studio Self-Pickup'
+                            : `Art Freight (${rental.destinationCity})`}
+                        </div>
+                      </div>
+
+                      {rental.adminNotes && (
+                        <p className="text-xs text-stone-700 bg-[#FBF9F5] border border-stone-200 px-3 py-2">
+                          <strong>Gallery Note:</strong> {rental.adminNotes}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </div>
-        </div>
-      ) : (
-        <div className="bg-white border border-stone-200 p-8 text-center space-y-3">
-          <p className="text-sm text-stone-600">
-            Please sign in to your collector account to view outbid alerts, bid bond refund status, and artwork shipment tracking.
-          </p>
         </div>
       )}
 
-      {/* Public COA Verification + Auction Rules */}
+      {/* Public COA Verification + Curatorial Note */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 pt-2 sm:pt-4">
         <section className="lg:col-span-6 bg-white border border-stone-200 p-4 sm:p-6 space-y-4">
           <div className="flex items-center gap-2 border-b border-stone-200 pb-3">
@@ -300,6 +347,21 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
           </p>
         </section>
       </div>
+
+      {!user && (
+        <div className="bg-white border border-stone-200 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <p className="text-xs sm:text-sm text-stone-600">
+            Have a collector account? Sign in to track orders, artwork rentals, auction deposits, and notifications.
+          </p>
+          <button
+            type="button"
+            onClick={onRequireAuth}
+            className="w-full sm:w-auto bg-[#1C1917] text-white px-5 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] shrink-0"
+          >
+            Sign In
+          </button>
+        </div>
+      )}
     </div>
   );
 };

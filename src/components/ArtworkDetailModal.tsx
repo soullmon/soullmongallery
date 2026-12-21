@@ -17,6 +17,7 @@ import {
   ShoppingBag,
   Share2,
   Check,
+  CalendarDays,
 } from 'lucide-react';
 import { api, type PublicAuction } from '../api';
 import {
@@ -55,6 +56,7 @@ interface ArtworkDetailModalProps {
   onOpenBuyNowCheckout: (artwork: Artwork, auction: PublicAuction) => void;
   onAddToCart?: (artwork: Artwork) => void;
   onOpenCart?: () => void;
+  onOpenRentalBooking?: (artwork: Artwork) => void;
 }
 
 const FRAME_COLOR_PRESETS = [
@@ -90,6 +92,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
   onOpenBuyNowCheckout,
   onAddToCart,
   onOpenCart,
+  onOpenRentalBooking,
 }) => {
   const { currency, formatPrice, toDisplayAmount, toIdrAmount } = useCurrency();
   const [viewMode, setViewMode] = useState<'gallery' | 'preview' | 'coa'>('gallery');
@@ -1491,6 +1494,43 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                 </div>
               </div>
             )}
+
+          {/* Rental Booking Option */}
+          {artwork.rental?.enabled && artwork.status !== 'sold' && onOpenRentalBooking && (
+            <div className="border-t border-stone-200 pt-4 space-y-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="text-[11px] uppercase tracking-widest text-stone-500 flex items-center gap-1.5">
+                  <CalendarDays className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                  Rent This Piece
+                </span>
+                <span className="font-sans tabular-nums text-base font-semibold text-stone-900">
+                  {artwork.rental.monthlyRateIdr > 0
+                    ? `${formatPrice(artwork.rental.monthlyRateIdr)} / mo`
+                    : `${formatPrice(artwork.rental.dailyRateIdr)} / day`}
+                </span>
+              </div>
+              <p className="text-[11px] text-stone-600 tabular-nums">
+                Daily {formatPrice(artwork.rental.dailyRateIdr)} · Security deposit{' '}
+                {formatPrice(artwork.rental.securityDepositIdr)} (refundable) · Min{' '}
+                {artwork.rental.minDays} days
+              </p>
+              {artwork.status === 'rented' && (
+                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1.5">
+                  Currently on rental — you can still request future available dates.
+                </p>
+              )}
+              {artwork.rental.notes && (
+                <p className="text-[11px] text-stone-500">{artwork.rental.notes}</p>
+              )}
+              <button
+                type="button"
+                onClick={() => onOpenRentalBooking(artwork)}
+                className="w-full border border-[#1E3A8A] bg-white text-[#1E3A8A] py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] hover:text-white transition-colors"
+              >
+                Request Rental
+              </button>
+            </div>
+          )}
 
           {artwork.status === 'sold' && (
             <div className="border-t border-stone-200 pt-3 text-xs text-stone-600">

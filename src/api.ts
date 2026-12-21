@@ -11,6 +11,9 @@ import type {
   PaymentCapabilities,
   PublicCollectorEntry,
   ReadinessReport,
+  RentalBooking,
+  RentalQuote,
+  RentalStatus,
   ResolvedPreviewMode,
   RoomWallPreset,
   ShippingMethod,
@@ -39,6 +42,7 @@ export interface BootstrapResponse {
 export interface BuyerOverviewResponse {
   deposits: DepositRecord[];
   orders: Order[];
+  rentals?: RentalBooking[];
   notifications: UserNotification[];
   myAutoBids: Record<string, number>;
 }
@@ -48,6 +52,7 @@ export interface AdminOverviewResponse {
   auctions: AuctionSession[];
   deposits: DepositRecord[];
   orders: Order[];
+  rentals?: RentalBooking[];
   editorial: EditorialContent;
   settings: SystemSettings;
   auditLogs: AuditLog[];
@@ -370,6 +375,43 @@ export const api = {
   getOrderStatus: (orderId: string) =>
     apiRequest<{ order: Order }>(`/api/orders/${encodeURIComponent(orderId)}/status`),
 
+  // --- Rental APIs ---
+  getRentalAvailability: (artworkId: string) =>
+    apiRequest<{
+      artworkId: string;
+      bookedRanges: Array<{ startDate: string; endDate: string; status: string }>;
+    }>(`/api/rentals/availability/${encodeURIComponent(artworkId)}`, { tokenMode: 'none' }),
+
+  getRentalQuote: (payload: {
+    artworkId: string;
+    startDate: string;
+    endDate: string;
+    shippingMethod: ShippingMethod;
+    destinationCity: string;
+  }) =>
+    apiRequest<{ quote: RentalQuote }>('/api/rentals/quote', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'none',
+    }),
+
+  createRentalBooking: (payload: {
+    artworkId: string;
+    startDate: string;
+    endDate: string;
+    shippingMethod: ShippingMethod;
+    destinationCity: string;
+    deliveryAddress: string;
+    renterPhone: string;
+    organization?: string;
+    eventType?: string;
+    notes?: string;
+  }) =>
+    apiRequest<{ rental: RentalBooking }>('/api/rentals', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   // --- Admin CMS APIs ---
   adminOverview: () =>
     apiRequest<AdminOverviewResponse>('/api/admin/overview', { tokenMode: 'admin' }),
@@ -527,6 +569,21 @@ export const api = {
     }
   ) =>
     apiRequest<{ order: Order }>(`/api/admin/orders/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminUpdateRental: (
+    id: string,
+    payload: {
+      status?: RentalStatus;
+      paymentStatus?: 'unpaid' | 'paid' | 'refunded';
+      depositStatus?: 'pending' | 'held' | 'refunded' | 'forfeited';
+      adminNotes?: string;
+    }
+  ) =>
+    apiRequest<{ rental: RentalBooking }>(`/api/admin/rentals/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
       tokenMode: 'admin',

@@ -13,6 +13,7 @@ import type {
   EditorialContent,
   GalleryCategory,
   Order,
+  RentalBooking,
   ResolvedPreviewMode,
   RoomWallPreset,
   SystemSettings,
@@ -95,6 +96,7 @@ export interface GalleryDatabase {
   autoBidLimits: Record<string, Record<string, number>>;
   deposits: DepositRecord[];
   orders: Order[];
+  rentals?: RentalBooking[];
   editorial: EditorialContent;
   settings: SystemSettings;
   notifications: UserNotification[];
@@ -102,7 +104,9 @@ export interface GalleryDatabase {
   accounts: StoredAccount[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+export const DATA_DIR = path.resolve(process.cwd(), 'data');
+export const MEDIA_DIR = path.join(DATA_DIR, 'media');
+export const COA_DIR = path.join(DATA_DIR, 'coa');
 const DB_FILE = path.join(DATA_DIR, 'gallery-db.json');
 
 function createSeedDatabase(): GalleryDatabase {
@@ -140,6 +144,16 @@ function createSeedDatabase(): GalleryDatabase {
         signedBy: 'Soullmon (Artist & Curator)',
         verificationHash: 'SG-SHA256-8F9A21C04B',
         notes: 'Hand-signed on canvas verso with embossed studio seal and archival micro-tag.',
+      },
+      rental: {
+        enabled: true,
+        dailyRateIdr: 450000,
+        weeklyRateIdr: 2200000,
+        monthlyRateIdr: 4500000,
+        securityDepositIdr: 3000000,
+        minDays: 3,
+        maxDays: 180,
+        notes: 'Includes protective gallery hanging hardware. Return in original condition.',
       },
       featured: true,
       createdAt: new Date(now - 90 * 24 * hour).toISOString(),
@@ -811,6 +825,9 @@ function hydrateAndMigrateDb(parsed: GalleryDatabase): { db: GalleryDatabase; mi
   if (parsed.editorial.featuredBannerImage === undefined) {
     parsed.editorial.featuredBannerImage = '';
   }
+  if (!Array.isArray(parsed.rentals)) {
+    parsed.rentals = [];
+  }
   parsed.settings.categoryPreviewModes = Object.fromEntries(
     (parsed.settings.categories || DEFAULT_CATEGORIES).map((c) => [c.name, c.defaultPreviewMode])
   );
@@ -885,6 +902,14 @@ export async function initStore(): Promise<GalleryDatabase> {
           updated_at DATETIME(3) NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
       );
+      await pool.execute(
+        `CREATE TABLE IF NOT EXISTS soullmon_gallery_media (
+          filename VARCHAR(128) NOT NULL PRIMARY KEY,
+          mime_type VARCHAR(64) NOT NULL,
+          data LONGBLOB NOT NULL,
+          updated_at DATETIME(3) NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+      );
 
       const [rows] = await pool.execute(
         'SELECT payload FROM soullmon_gallery_store WHERE id = ? LIMIT 1',
@@ -934,6 +959,14 @@ export async function initStore(): Promise<GalleryDatabase> {
         `CREATE TABLE IF NOT EXISTS soullmon_gallery_store (
           id VARCHAR(64) PRIMARY KEY,
           payload TEXT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )`
+      );
+      await pool.query(
+        `CREATE TABLE IF NOT EXISTS soullmon_gallery_media (
+          filename VARCHAR(128) PRIMARY KEY,
+          mime_type VARCHAR(64) NOT NULL,
+          data BYTEA NOT NULL,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )`
       );
@@ -1029,6 +1062,72 @@ export function saveDb(): Promise<void> {
     }
   });
   return dbWriteQueue;
+}
+
+export async function saveMediaBlob(
+  filename: string,
+  mimeType: string,
+  data: Buffer
+): Promise<void> {
+  if (sqlDriver.kind === 'mysql') {
+    try {
+      await sqlDriver.pool.execute(
+        `INSERT INTO soullmon_gallery_media (filename, mime_type, data, updated_at)
+         VALUES (?, ?, ?, NOW(3))
+         ON DUPLICATE KEY UPDATE mime_type = VALUES(mime_type), data = VALUES(data), updated_at = NOW(3)`,
+        [filename, mimeType, data]
+      );
+    } catch (err) {
+      console.error('[Store] Failed to persist media blob to MySQL:', err);
+    }
+  } else if (sqlDriver.kind === 'postgres') {
+    try {
+      await sqlDriver.pool.query(
+        `INSERT INTO soullmon_gallery_media (filename, mime_type, data, updated_at)
+         VALUES ($1, $2, $3, NOW())
+         ON CONFLICT (filename) DO UPDATE SET mime_type = EXCLUDED.mime_type, data = EXCLUDED.data, updated_at = NOW()`,
+        [filename, mimeType, data]
+      );
+    } catch (err) {
+      console.error('[Store] Failed to persist media blob to PostgreSQL:', err);
+    }
+  }
+}
+
+export async function readMediaBlob(
+  filename: string
+): Promise<{ data: Buffer; mimeType: string } | null> {
+  if (sqlDriver.kind === 'mysql') {
+    try {
+      const [rows] = await sqlDriver.pool.execute(
+        'SELECT mime_type, data FROM soullmon_gallery_media WHERE filename = ? LIMIT 1',
+        [filename]
+      );
+      const list = Array.isArray(rows)
+        ? (rows as Array<{ mime_type?: string; data?: Buffer }>)
+        : [];
+      const row = list[0];
+      if (row?.data && Buffer.isBuffer(row.data)) {
+        return { data: row.data, mimeType: row.mime_type || 'application/octet-stream' };
+      }
+    } catch (err) {
+      console.error('[Store] Failed to read media blob from MySQL:', err);
+    }
+  } else if (sqlDriver.kind === 'postgres') {
+    try {
+      const res = await sqlDriver.pool.query<{ mime_type: string; data: Buffer }>(
+        'SELECT mime_type, data FROM soullmon_gallery_media WHERE filename = $1 LIMIT 1',
+        [filename]
+      );
+      const row = res.rows[0];
+      if (row?.data && Buffer.isBuffer(row.data)) {
+        return { data: row.data, mimeType: row.mime_type || 'application/octet-stream' };
+      }
+    } catch (err) {
+      console.error('[Store] Failed to read media blob from PostgreSQL:', err);
+    }
+  }
+  return null;
 }
 
 export function withAuctionLock<T>(auctionId: string, task: () => Promise<T> | T): Promise<T> {

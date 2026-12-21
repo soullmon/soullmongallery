@@ -3,10 +3,11 @@ export type ArtworkStatus =
   | 'available'
   | 'in_auction'
   | 'upcoming'
+  | 'rented'
   | 'sold'
   | 'archived';
 
-export type SaleMode = 'direct' | 'auction' | 'both';
+export type SaleMode = 'direct' | 'auction' | 'both' | 'rent';
 
 export type ArtworkCategory = string;
 
@@ -62,6 +63,17 @@ export interface ArtworkDimensions {
   label: string;
 }
 
+export interface ArtworkRentalConfig {
+  enabled: boolean;
+  dailyRateIdr: number;
+  weeklyRateIdr?: number;
+  monthlyRateIdr: number;
+  securityDepositIdr: number;
+  minDays: number;
+  maxDays?: number;
+  notes?: string;
+}
+
 export interface Artwork {
   id: string;
   accessionNumber: string;
@@ -84,6 +96,7 @@ export interface Artwork {
   previewMode?: ArtworkPreviewMode;
   previewImageUrl?: string;
   previewSettings?: ArtworkPreviewSettings;
+  rental?: ArtworkRentalConfig;
   featured: boolean;
   createdAt: string;
   updatedAt: string;
@@ -206,6 +219,60 @@ export interface Order {
   trackingNumber?: string;
   paymentMethod: string;
   paymentGatewayRef: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type RentalStatus =
+  | 'pending_approval'
+  | 'awaiting_payment'
+  | 'active'
+  | 'returned'
+  | 'cancelled';
+
+export interface RentalQuote {
+  artworkId: string;
+  startDate: string;
+  endDate: string;
+  durationDays: number;
+  billingMode: 'daily' | 'weekly' | 'monthly';
+  rentalFeeIdr: number;
+  securityDepositIdr: number;
+  shippingMethod: ShippingMethod;
+  destinationCity: string;
+  shippingCostIdr: number;
+  totalDueIdr: number;
+}
+
+export interface RentalBooking {
+  id: string;
+  rentalCode: string;
+  artworkId: string;
+  artworkTitle: string;
+  artworkImage: string;
+  accessionNumber: string;
+  renterId: string;
+  renterName: string;
+  renterEmail: string;
+  renterPhone: string;
+  organization?: string;
+  eventType?: string;
+  startDate: string;
+  endDate: string;
+  durationDays: number;
+  billingMode: 'daily' | 'weekly' | 'monthly';
+  rentalFeeIdr: number;
+  securityDepositIdr: number;
+  shippingMethod: ShippingMethod;
+  destinationCity: string;
+  deliveryAddress: string;
+  shippingCostIdr: number;
+  totalDueIdr: number;
+  status: RentalStatus;
+  paymentStatus: 'unpaid' | 'paid' | 'refunded';
+  depositStatus: 'pending' | 'held' | 'refunded' | 'forfeited';
+  notes?: string;
+  adminNotes?: string;
   createdAt: string;
   updatedAt: string;
 }

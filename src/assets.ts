@@ -221,11 +221,20 @@ export function formatCountdown(remainingMs: number): string {
 
 export const ARTWORK_STATUS_LABEL: Record<string, string> = {
   draft: 'Internal Draft',
-  available: 'Available (Direct Buy)',
+  available: 'Available',
   in_auction: 'Live Auction',
   upcoming: 'Upcoming Auction',
+  rented: 'On Rental',
   sold: 'Sold',
   archived: 'Archived',
+};
+
+export const RENTAL_STATUS_LABEL: Record<string, string> = {
+  pending_approval: 'Pending Approval',
+  awaiting_payment: 'Awaiting Payment',
+  active: 'Active Rental',
+  returned: 'Returned',
+  cancelled: 'Cancelled',
 };
 
 export const AUCTION_STATUS_LABEL: Record<string, string> = {

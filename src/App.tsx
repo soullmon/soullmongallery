@@ -11,6 +11,7 @@ import {
   AuthSessionUser,
   DepositRecord,
   Order,
+  RentalBooking,
   UserNotification,
 } from '../shared/types';
 import { SUPPORTED_CURRENCIES } from './assets';
@@ -26,6 +27,7 @@ import { CheckoutModal } from './components/CheckoutModal';
 import { BuyerAuthModal } from './components/BuyerAuthModal';
 import { CartDrawerModal } from './components/CartDrawerModal';
 import { CollectorProfileView } from './components/CollectorProfileView';
+import { RentalBookingModal } from './components/RentalBookingModal';
 
 const CurrencySwitcher: React.FC<{ fullWidth?: boolean }> = ({ fullWidth = false }) => {
   const { currency, setCurrency } = useCurrency();
@@ -151,6 +153,7 @@ export const App: React.FC = () => {
   const [pendingCartCheckout, setPendingCartCheckout] = useState(false);
   const [myDeposits, setMyDeposits] = useState<DepositRecord[]>([]);
   const [myOrders, setMyOrders] = useState<Order[]>([]);
+  const [myRentals, setMyRentals] = useState<RentalBooking[]>([]);
   const [myNotifications, setMyNotifications] = useState<UserNotification[]>([]);
 
   // Shopping cart persisted in localStorage
@@ -168,6 +171,7 @@ export const App: React.FC = () => {
 
   // Detail & Checkout modals
   const [selectedArtworkId, setSelectedArtworkId] = useState<string | null>(null);
+  const [rentalArtwork, setRentalArtwork] = useState<Artwork | null>(null);
   const [checkoutState, setCheckoutState] = useState<{
     open: boolean;
     mode: 'direct' | 'buy_now' | 'settle_order' | 'cart';
@@ -227,6 +231,7 @@ export const App: React.FC = () => {
       const data = await api.getBuyerOverview();
       setMyDeposits(data.deposits);
       setMyOrders(data.orders);
+      setMyRentals(data.rentals || []);
       setMyNotifications(data.notifications);
     } catch {
       // Ignore if session expired
@@ -276,6 +281,7 @@ export const App: React.FC = () => {
     } else {
       setMyDeposits([]);
       setMyOrders([]);
+      setMyRentals([]);
       setMyNotifications([]);
     }
   }, [buyerUser, fetchBuyerOverview, fetchBootstrap]);
@@ -383,7 +389,9 @@ export const App: React.FC = () => {
     if (!bootstrap?.artworks) return;
     const purchasable = new Set(
       bootstrap.artworks
-        .filter((a) => a.status === 'available' && a.saleMode !== 'auction')
+        .filter(
+          (a) => a.status === 'available' && a.saleMode !== 'auction' && a.saleMode !== 'rent'
+        )
         .map((a) => a.id)
     );
     setCartIds((prev) => {
@@ -402,12 +410,16 @@ export const App: React.FC = () => {
     const map = new Map(bootstrap.artworks.map((a) => [a.id, a]));
     return cartIds
       .map((id) => map.get(id))
-      .filter((a): a is Artwork => Boolean(a && a.status === 'available' && a.saleMode !== 'auction'));
+      .filter((a): a is Artwork =>
+        Boolean(a && a.status === 'available' && a.saleMode !== 'auction' && a.saleMode !== 'rent')
+      );
   }, [bootstrap?.artworks, cartIds]);
 
   const handleAddToCart = useCallback(
     (art: Artwork) => {
-      if (art.status !== 'available' || art.saleMode === 'auction') return;
+      if (art.status !== 'available' || art.saleMode === 'auction' || art.saleMode === 'rent') {
+        return;
+      }
       if (cartIds.includes(art.id)) {
         setCartDrawerOpen(true);
         return;
@@ -579,6 +591,7 @@ export const App: React.FC = () => {
                     setBuyerUser(null);
                     setMyDeposits([]);
                     setMyOrders([]);
+                    setMyRentals([]);
                     setMyNotifications([]);
                     navigate('catalog');
                   }}
@@ -677,6 +690,7 @@ export const App: React.FC = () => {
                       setBuyerUser(null);
                       setMyDeposits([]);
                       setMyOrders([]);
+                      setMyRentals([]);
                       setMyNotifications([]);
                       setMobileMenuOpen(false);
                       navigate('catalog');
@@ -831,6 +845,7 @@ export const App: React.FC = () => {
                 settings={bootstrap.settings}
                 deposits={myDeposits}
                 orders={myOrders}
+                rentals={myRentals}
                 notifications={myNotifications}
                 onRequireAuth={() => setAuthModalOpen(true)}
                 onMarkNotificationsRead={async () => {
@@ -860,6 +875,7 @@ export const App: React.FC = () => {
                   setBuyerUser(null);
                   setMyDeposits([]);
                   setMyOrders([]);
+                  setMyRentals([]);
                   setMyNotifications([]);
                   navigate('catalog');
                 }}
@@ -985,6 +1001,25 @@ export const App: React.FC = () => {
         onOpenCart={() => {
           setSelectedArtworkId(null);
           setCartDrawerOpen(true);
+        }}
+        onOpenRentalBooking={(art) => {
+          setSelectedArtworkId(null);
+          setRentalArtwork(art);
+        }}
+      />
+
+      <RentalBookingModal
+        open={Boolean(rentalArtwork)}
+        artwork={rentalArtwork}
+        user={buyerUser}
+        onClose={() => setRentalArtwork(null)}
+        onRequireAuth={() => {
+          setAuthPromptNotice('Sign in or register a collector account to request a rental booking.');
+          setAuthModalOpen(true);
+        }}
+        onCompleted={() => {
+          fetchBootstrap();
+          fetchBuyerOverview();
         }}
       />
 

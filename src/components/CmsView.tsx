@@ -25,6 +25,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ImagePlus,
+  CalendarDays,
 } from 'lucide-react';
 import { api, setAdminToken, type AdminOverviewResponse } from '../api';
 import {
@@ -46,6 +47,7 @@ import type {
   ArtworkCategory,
   ArtworkPreviewMode,
   ArtworkPreviewSettings,
+  ArtworkRentalConfig,
   ArtworkStatus,
   AuthSessionUser,
   EditorialContent,
@@ -57,12 +59,13 @@ import type {
   SystemSettings,
 } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
+import { CmsRentalsSection } from './CmsRentalsSection';
 
 interface CmsViewProps {
   onDataMutated: () => void;
 }
 
-type CmsTab = 'catalog' | 'auctions' | 'editorial' | 'orders' | 'settings';
+type CmsTab = 'catalog' | 'auctions' | 'editorial' | 'orders' | 'rentals' | 'settings';
 
 export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
   const { formatPrice } = useCurrency();
@@ -99,7 +102,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
     condition: 'Mint — Studio Original',
     edition: 'Unique Work (1/1)',
     priceIdr: 20000000,
-    saleMode: 'both' as 'direct' | 'auction' | 'both',
+    saleMode: 'both' as 'direct' | 'auction' | 'both' | 'rent',
     status: 'available' as ArtworkStatus,
     images: [] as string[],
     story: '',
@@ -128,6 +131,16 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
       allowFrameSelection: true,
     } as ArtworkPreviewSettings,
     featured: false,
+    rental: {
+      enabled: false,
+      dailyRateIdr: 350000,
+      weeklyRateIdr: 1800000,
+      monthlyRateIdr: 3500000,
+      securityDepositIdr: 2500000,
+      minDays: 3,
+      maxDays: 180,
+      notes: '',
+    } as ArtworkRentalConfig,
   });
 
   const [showArtForm, setShowArtForm] = useState(false);
@@ -365,6 +378,16 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
         allowFrameSelection: ps?.allowFrameSelection ?? true,
       },
       featured: art.featured,
+      rental: {
+        enabled: Boolean(art.rental?.enabled),
+        dailyRateIdr: art.rental?.dailyRateIdr ?? 350000,
+        weeklyRateIdr: art.rental?.weeklyRateIdr ?? 1800000,
+        monthlyRateIdr: art.rental?.monthlyRateIdr ?? 3500000,
+        securityDepositIdr: art.rental?.securityDepositIdr ?? 2500000,
+        minDays: art.rental?.minDays ?? 3,
+        maxDays: art.rental?.maxDays ?? 180,
+        notes: art.rental?.notes || '',
+      },
     });
     setShowArtForm(true);
   };
@@ -532,6 +555,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
         previewImageUrl: artForm.previewImageUrl,
         previewSettings: artForm.previewSettings,
         featured: artForm.featured,
+        rental: artForm.rental,
       };
       if (editingArtId) {
         await api.adminUpdateArtwork(editingArtId, payload);
@@ -909,6 +933,12 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                 id: 'orders' as const,
                 label: `Orders & Deposits${(overview?.orders.length || 0) > 0 ? ` (${overview?.orders.length})` : ''}`,
                 icon: Package,
+                perm: 'orders' as const,
+              },
+              {
+                id: 'rentals' as const,
+                label: `Rentals${(overview?.rentals?.length || 0) > 0 ? ` (${overview?.rentals?.length})` : ''}`,
+                icon: CalendarDays,
                 perm: 'orders' as const,
               },
               { id: 'settings' as const, label: 'Settings & Audit Log', icon: Settings, perm: 'settings' as const },
@@ -1600,7 +1630,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               onChange={(e) =>
                                 setArtForm({
                                   ...artForm,
-                                  saleMode: e.target.value as 'direct' | 'auction' | 'both',
+                                  saleMode: e.target.value as 'direct' | 'auction' | 'both' | 'rent',
                                 })
                               }
                               className="w-full border border-stone-300 bg-white px-3 py-2"
@@ -1608,6 +1638,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               <option value="direct">Direct Purchase Only</option>
                               <option value="auction">Auction Only</option>
                               <option value="both">Both (Direct Buy & Auction)</option>
+                              <option value="rent">Rent Only</option>
                             </select>
                           </div>
                           <div>
@@ -1621,6 +1652,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                             >
                               <option value="draft">Draft</option>
                               <option value="available">Available</option>
+                              <option value="rented">On Rental</option>
                               <option value="upcoming">Upcoming</option>
                               <option value="in_auction">In Auction</option>
                               <option value="sold">Sold</option>
@@ -2300,6 +2332,163 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                             </div>
                           </div>
                         </div>
+                      </div>
+
+                      <div className="border-t border-stone-200 pt-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h4 className="font-semibold text-xs uppercase tracking-wider text-stone-800 flex items-center gap-1.5">
+                            <CalendarDays className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                            Artwork & Decor Rental Settings
+                          </h4>
+                          <label className="flex items-center gap-2 font-medium text-stone-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={artForm.rental.enabled}
+                              onChange={(e) =>
+                                setArtForm({
+                                  ...artForm,
+                                  rental: { ...artForm.rental, enabled: e.target.checked },
+                                })
+                              }
+                            />
+                            Available for Rent
+                          </label>
+                        </div>
+
+                        {artForm.rental.enabled && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 bg-[#FBF9F5] border border-stone-200 p-4">
+                            <div>
+                              <label className="block text-stone-600 mb-1">Daily Rate (IDR)</label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={artForm.rental.dailyRateIdr}
+                                onChange={(e) =>
+                                  setArtForm({
+                                    ...artForm,
+                                    rental: {
+                                      ...artForm.rental,
+                                      dailyRateIdr: Number(e.target.value),
+                                    },
+                                  })
+                                }
+                                className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-stone-600 mb-1">Weekly Rate (IDR)</label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={artForm.rental.weeklyRateIdr}
+                                onChange={(e) =>
+                                  setArtForm({
+                                    ...artForm,
+                                    rental: {
+                                      ...artForm.rental,
+                                      weeklyRateIdr: Number(e.target.value),
+                                    },
+                                  })
+                                }
+                                className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-stone-600 mb-1">Monthly Rate (IDR)</label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={artForm.rental.monthlyRateIdr}
+                                onChange={(e) =>
+                                  setArtForm({
+                                    ...artForm,
+                                    rental: {
+                                      ...artForm.rental,
+                                      monthlyRateIdr: Number(e.target.value),
+                                    },
+                                  })
+                                }
+                                className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-stone-600 mb-1">
+                                Security Deposit (IDR)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={artForm.rental.securityDepositIdr}
+                                onChange={(e) =>
+                                  setArtForm({
+                                    ...artForm,
+                                    rental: {
+                                      ...artForm.rental,
+                                      securityDepositIdr: Number(e.target.value),
+                                    },
+                                  })
+                                }
+                                className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-stone-600 mb-1">Min Rental Days</label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={artForm.rental.minDays}
+                                onChange={(e) =>
+                                  setArtForm({
+                                    ...artForm,
+                                    rental: {
+                                      ...artForm.rental,
+                                      minDays: Number(e.target.value),
+                                    },
+                                  })
+                                }
+                                className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-stone-600 mb-1">Max Rental Days</label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={artForm.rental.maxDays}
+                                onChange={(e) =>
+                                  setArtForm({
+                                    ...artForm,
+                                    rental: {
+                                      ...artForm.rental,
+                                      maxDays: Number(e.target.value),
+                                    },
+                                  })
+                                }
+                                className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                              />
+                            </div>
+                            <div className="sm:col-span-2 lg:col-span-3">
+                              <label className="block text-stone-600 mb-1">
+                                Rental Terms & Handling Notes
+                              </label>
+                              <input
+                                type="text"
+                                value={artForm.rental.notes || ''}
+                                onChange={(e) =>
+                                  setArtForm({
+                                    ...artForm,
+                                    rental: {
+                                      ...artForm.rental,
+                                      notes: e.target.value,
+                                    },
+                                  })
+                                }
+                                placeholder="e.g. Indoor climate-controlled display only. Hanging hardware included."
+                                className="w-full border border-stone-300 bg-white px-3 py-2"
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       {cmsError && (
@@ -3350,6 +3539,15 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                 )}
               </section>
             </div>
+          )}
+
+          {/* TAB 4B: ARTWORK & DECOR RENTALS */}
+          {activeTab === 'rentals' && overview && (
+            <CmsRentalsSection
+              rentals={overview.rentals || []}
+              onUpdated={(msg) => notifyAction(msg)}
+              onError={(msg) => setCmsError(msg)}
+            />
           )}
 
           {/* TAB 5: SETTINGS, STAFF & AUDIT LOG */}

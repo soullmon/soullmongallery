@@ -28,7 +28,7 @@ interface CatalogViewProps {
   settings: SystemSettings;
   serverOffsetMs: number;
   nowTickMs: number;
-  initialStatusFilter?: 'all' | ArtworkStatus;
+  initialStatusFilter?: 'all' | 'rentable' | ArtworkStatus;
   cartIds: string[];
   onAddToCart: (artwork: Artwork) => void;
   onSelectArtwork: (artwork: Artwork) => void;
@@ -50,7 +50,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 }) => {
   const { formatPrice } = useCurrency();
   const [category, setCategory] = useState<string>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'all' | ArtworkStatus>(initialStatusFilter);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'rentable' | ArtworkStatus>(initialStatusFilter);
   const [sizeFilter, setSizeFilter] = useState<'all' | 'small' | 'medium' | 'large'>('all');
   const [priceFilter, setPriceFilter] = useState<'all' | 'under15' | '15to30' | 'over30'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -80,7 +80,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       ) {
         return false;
       }
-      if (statusFilter !== 'all' && art.status !== statusFilter) return false;
+      if (statusFilter === 'rentable') {
+        if (!art.rental?.enabled || art.status === 'sold') return false;
+      } else if (statusFilter !== 'all' && art.status !== statusFilter) {
+        return false;
+      }
 
       const maxDim = Math.max(art.dimensions.widthCm, art.dimensions.heightCm);
       if (sizeFilter === 'small' && maxDim >= 60) return false;
@@ -147,11 +151,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       <section className="relative overflow-hidden border-b border-stone-200 bg-stone-900">
         <div className="absolute inset-0">
           <ArtworkImage
-            src={
-              editorial.heroBannerImage ||
-              GALLERY_ASSETS.heroStudioAtelier ||
-              featuredArtwork?.images[0]
-            }
+            src={editorial.heroBannerImage || GALLERY_ASSETS.heroStudioAtelier}
+            fallbackSrcs={[
+              GALLERY_ASSETS.heroStudioAtelier,
+              ...(featuredArtwork?.images || []),
+            ]}
             alt={editorial.heroTitle || featuredArtwork?.title || 'soullmongallery'}
             className="w-full h-full object-cover object-center"
           />
@@ -205,6 +209,10 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 featuredTouchStartXRef.current = e.touches[0]?.clientX ?? null;
                 setIsFeaturedPaused(true);
               }}
+              onTouchCancel={() => {
+                featuredTouchStartXRef.current = null;
+                setIsFeaturedPaused(false);
+              }}
               onTouchEnd={(e) => {
                 const startX = featuredTouchStartXRef.current;
                 const endX = e.changedTouches[0]?.clientX ?? null;
@@ -230,6 +238,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                   <ArtworkImage
                     key={featuredArtwork.id}
                     src={featuredArtwork.images[0]}
+                    fallbackSrcs={featuredArtwork.images.slice(1)}
                     alt={featuredArtwork.title}
                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                   />
@@ -373,11 +382,13 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <select
                 aria-label="Filter artwork status"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as 'all' | ArtworkStatus)}
+                onChange={(e) => setStatusFilter(e.target.value as 'all' | 'rentable' | ArtworkStatus)}
                 className="w-full min-w-0 border border-stone-300 bg-white px-2 sm:px-2.5 py-2 sm:py-1.5 text-[11px] sm:text-xs focus:outline-none focus:border-[#1E3A8A]"
               >
                 <option value="all">All Statuses</option>
                 <option value="available">Available (Direct Buy)</option>
+                <option value="rentable">Available to Rent</option>
+                <option value="rented">On Rental</option>
                 <option value="in_auction">Live Auction</option>
                 <option value="upcoming">Upcoming Auction</option>
                 <option value="sold">Sold</option>
@@ -488,8 +499,21 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                       </h3>
 
                       <p className="font-sans tabular-nums text-sm sm:text-base font-bold text-stone-900 leading-tight">
-                        {formatPrice(displayPrice)}
+                        {art.saleMode === 'rent' && art.rental?.enabled
+                          ? art.rental.monthlyRateIdr > 0
+                            ? `${formatPrice(art.rental.monthlyRateIdr)}/mo`
+                            : `${formatPrice(art.rental.dailyRateIdr)}/day`
+                          : formatPrice(displayPrice)}
                       </p>
+
+                      {art.saleMode !== 'rent' && art.rental?.enabled && art.status !== 'sold' && (
+                        <p className="text-[10px] sm:text-[11px] font-medium text-[#1E3A8A] tabular-nums leading-tight">
+                          Rent from{' '}
+                          {art.rental.monthlyRateIdr > 0
+                            ? `${formatPrice(art.rental.monthlyRateIdr)}/mo`
+                            : `${formatPrice(art.rental.dailyRateIdr)}/day`}
+                        </p>
+                      )}
 
                       <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] text-stone-500 pt-0.5">
                         <span className="truncate">
@@ -550,7 +574,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                           ? 'Live Bid Room'
                           : isScheduled
                             ? 'Upcoming Lot'
-                            : 'View Artwork'}
+                            : art.saleMode === 'rent' && art.rental?.enabled
+                              ? 'Request Rental'
+                              : art.status === 'rented'
+                                ? 'On Rental'
+                                : 'View Artwork'}
                       </div>
                     )}
                   </div>
