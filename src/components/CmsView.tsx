@@ -2471,8 +2471,9 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               <label className="block text-stone-600 mb-1">
                                 Rental Terms & Handling Notes
                               </label>
-                              <input
-                                type="text"
+                              <textarea
+                                rows={4}
+                                maxLength={1500}
                                 value={artForm.rental.notes || ''}
                                 onChange={(e) =>
                                   setArtForm({
@@ -2483,8 +2484,8 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                                     },
                                   })
                                 }
-                                placeholder="e.g. Indoor climate-controlled display only. Hanging hardware included."
-                                className="w-full border border-stone-300 bg-white px-3 py-2"
+                                placeholder={'e.g.\n- Indoor climate-controlled display only.\n- Hanging hardware included.\n- Deposit refunded after return inspection.'}
+                                className="w-full border border-stone-300 bg-white px-3 py-2 leading-relaxed resize-y"
                               />
                             </div>
                           </div>

@@ -1520,7 +1520,9 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                 </p>
               )}
               {artwork.rental.notes && (
-                <p className="text-[11px] text-stone-500">{artwork.rental.notes}</p>
+                <p className="text-[11px] text-stone-500 leading-relaxed whitespace-pre-line">
+                  {artwork.rental.notes}
+                </p>
               )}
               <button
                 type="button"

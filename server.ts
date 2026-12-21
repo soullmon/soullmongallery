@@ -1868,7 +1868,7 @@ function sanitizeRentalConfig(raw: unknown): ArtworkRentalConfig | undefined {
   const minDays = Math.max(1, Math.min(365, Math.round(Number(r.minDays) || 1)));
   const maxDaysRaw = Math.round(Number(r.maxDays) || 0);
   const maxDays = maxDaysRaw >= minDays ? Math.min(365, maxDaysRaw) : undefined;
-  const notes = sanitizeText(r.notes, 500) || undefined;
+  const notes = sanitizeText(r.notes, 1500) || undefined;
   if (!enabled && dailyRateIdr === 0 && monthlyRateIdr === 0 && !notes) {
     return undefined;
   }

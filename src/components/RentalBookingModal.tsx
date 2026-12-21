@@ -280,7 +280,9 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
                     Refundable security deposit: <strong>{formatPrice(rental.securityDepositIdr)}</strong> · Min {rental.minDays} days / Max {rental.maxDays} days
                   </p>
                   {rental.notes && (
-                    <p className="text-stone-500 leading-relaxed">{rental.notes}</p>
+                    <p className="text-stone-500 leading-relaxed whitespace-pre-line">
+                      {rental.notes}
+                    </p>
                   )}
                 </div>
               </div>
