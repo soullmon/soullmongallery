@@ -10,6 +10,9 @@ import {
   ExternalLink,
   RefreshCw,
   Clock,
+  Check,
+  Copy,
+  Upload,
 } from 'lucide-react';
 import { api } from '../api';
 import { useCurrency } from '../currency';
@@ -18,6 +21,8 @@ import type {
   AuthSessionUser,
   Order,
   PaymentCapabilities,
+  RentalPaymentStage,
+  RentalShippingMode,
   ShippingMethod,
   ShippingQuote,
   SystemSettings,
@@ -138,6 +143,7 @@ interface CheckoutModalProps {
   paymentCapabilities?: PaymentCapabilities;
   user: AuthSessionUser | null;
   onRequireAuth: () => void;
+  onOpenPolicy?: (tab: 'terms' | 'privacy') => void;
   onCompleted: (order: Order, purchasedArtworkIds?: string[]) => void;
 }
 
@@ -163,16 +169,34 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   paymentCapabilities,
   user,
   onRequireAuth,
+  onOpenPolicy,
   onCompleted,
 }) => {
   const { currency, formatPrice } = useCurrency();
-  const checkoutPaymentMethods = settings.paymentMethods.filter(
-    (method) => method.enabled && method.id !== 'wire_transfer'
-  );
+  const configuredBank = settings.bankTransfer?.accountNumber ? settings.bankTransfer : null;
+  const rawEnabledMethods = settings.paymentMethods.filter((method) => method.enabled);
+  const hasWireInSettings = rawEnabledMethods.some((m) => m.id === 'wire_transfer');
+  const checkoutPaymentMethods = hasWireInSettings
+    ? rawEnabledMethods
+    : [
+        {
+          id: 'wire_transfer',
+          label: configuredBank
+            ? `Manual Bank Transfer (${configuredBank.bankName})`
+            : 'Manual Bank Transfer',
+          enabled: true,
+          instructions:
+            configuredBank?.instructions ||
+            'Transfer via bank and upload your payment proof for gallery verification.',
+        },
+        ...rawEnabledMethods,
+      ];
   const [buyerName, setBuyerName] = useState(user?.name || '');
   const [buyerEmail, setBuyerEmail] = useState(user?.email || '');
   const [buyerPhone, setBuyerPhone] = useState('');
   const [shippingMethod, setShippingMethod] = useState<ShippingMethod>('cargo_volumetric');
+  const [shippingMode, setShippingMode] = useState<RentalShippingMode>('self_courier');
+  const [paymentStage, setPaymentStage] = useState<RentalPaymentStage>('full');
   const [destinationCity, setDestinationCity] = useState('Jabodetabek (Greater Jakarta)');
   const [address, setAddress] = useState('');
   const [woodenCrateSelected, setWoodenCrateSelected] = useState(true);
@@ -180,7 +204,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [pickupDate, setPickupDate] = useState('2026-12-15');
   const [pickupSlot, setPickupSlot] = useState('10:00 - 13:00 WIB');
   const [paymentMethod, setPaymentMethod] = useState(
-    checkoutPaymentMethods[0]?.id || 'stripe_card'
+    configuredBank
+      ? 'wire_transfer'
+      : checkoutPaymentMethods[0]?.id || 'wire_transfer'
   );
   const [quote, setQuote] = useState<ShippingQuote | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -201,7 +227,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [pendingWire, setPendingWire] = useState<{
     orders: Order[];
     grandTotal: number;
+    proofUrl?: string;
+    uploading?: boolean;
+    proofError?: string;
   } | null>(null);
+  const [copiedBank, setCopiedBank] = useState(false);
 
   const activeItems: Artwork[] =
     mode === 'cart' ? cartArtworks : artwork ? [artwork] : [];
@@ -219,6 +249,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     setCompletedCartResult(null);
     setPendingGateway(null);
     setPendingWire(null);
+    setPaymentStage('full');
+    setCopiedBank(false);
     setError('');
     const declaredValue =
       mode === 'cart'
@@ -373,6 +405,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         pickupSlot: shippingMethod === 'self_pickup' ? pickupSlot : undefined,
       };
 
+      const effectiveShippingMode: RentalShippingMode =
+        shippingMethod === 'self_pickup' ? 'pickup' : shippingMode;
+      const effectiveStage: RentalPaymentStage =
+        paymentMethod === 'wire_transfer' ? paymentStage : 'full';
+
       if (mode === 'cart') {
         const res = await api.createCartOrders({
           artworkIds: activeItems.map((a) => a.id),
@@ -380,6 +417,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           buyerEmail,
           buyerPhone,
           paymentMethod,
+          paymentStage: effectiveStage,
+          shippingMode: effectiveShippingMode,
           currency,
           shipping: shippingPayload,
         });
@@ -387,6 +426,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       } else if (mode === 'settle_order' && existingOrder) {
         const res = await api.payOrder(existingOrder.id, {
           paymentMethod,
+          paymentStage: effectiveStage,
+          shippingMode: effectiveShippingMode,
           buyerPhone,
           currency,
           shipping: shippingPayload,
@@ -405,7 +446,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           paymentMethod,
           shipping: shippingPayload,
         });
-        const paid = await api.payOrder(created.order.id, { paymentMethod, currency });
+        const paid = await api.payOrder(created.order.id, {
+          paymentMethod,
+          paymentStage: effectiveStage,
+          shippingMode: effectiveShippingMode,
+          currency,
+        });
         applyOrderOutcome(
           [paid.order],
           paid.order.totalAmount,
@@ -421,7 +467,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           paymentMethod,
           shipping: shippingPayload,
         });
-        const paid = await api.payOrder(created.order.id, { paymentMethod, currency });
+        const paid = await api.payOrder(created.order.id, {
+          paymentMethod,
+          paymentStage: effectiveStage,
+          shippingMode: effectiveShippingMode,
+          currency,
+        });
         applyOrderOutcome(
           [paid.order],
           paid.order.totalAmount,
@@ -557,20 +608,57 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </div>
             </div>
 
-            <div className="bg-[#FBF9F5] border border-stone-200 p-5 space-y-2 text-sm">
+            <div className="bg-[#FBF9F5] border border-stone-200 p-5 space-y-3 text-sm">
               <p className="text-xs uppercase tracking-widest text-stone-500">
-                Wire Transfer Instructions
+                Manual Bank Transfer Account
               </p>
-              <p className="font-medium text-stone-900">
-                {settings.paymentMethods.find((p) => p.id === 'wire_transfer')?.instructions ||
-                  'Transfer to soullmongallery escrow account and include your payment reference.'}
+              {configuredBank ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-stone-200 p-3">
+                  <div>
+                    <p className="text-[11px] uppercase text-stone-500">{configuredBank.bankName}</p>
+                    <p className="text-base font-bold text-stone-900 tabular-nums tracking-wide">
+                      {configuredBank.accountNumber}
+                    </p>
+                    <p className="text-xs text-stone-600">a/n {configuredBank.accountHolder}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(configuredBank.accountNumber);
+                        setCopiedBank(true);
+                        setTimeout(() => setCopiedBank(false), 1800);
+                      } catch {
+                        // ignore clipboard restriction
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 border border-stone-300 px-3 py-1.5 text-xs font-medium hover:bg-stone-100"
+                  >
+                    {copiedBank ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-700" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy No.
+                      </>
+                    )}
+                  </button>
+                </div>
+              ) : null}
+              <p className="text-xs font-medium text-stone-900 whitespace-pre-line leading-relaxed">
+                {configuredBank?.instructions ||
+                  settings.paymentMethods.find((p) => p.id === 'wire_transfer')?.instructions ||
+                  'Transfer to soullmongallery account and include your payment reference.'}
               </p>
               <p className="text-xs text-stone-600">
-                Please send your transfer receipt with reference{' '}
+                Include reference{' '}
                 <strong className="text-stone-900">
                   {pendingWire.orders[0]?.paymentGatewayRef}
                 </strong>{' '}
-                to{' '}
+                and upload proof below, or email{' '}
                 <a
                   href={`mailto:${settings.orderEmail || 'order@soullmongallery.com'}`}
                   className="underline text-stone-900"
@@ -581,11 +669,118 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </p>
             </div>
 
-            <div className="border-t border-stone-200 pt-4 flex items-center justify-between">
-              <span className="text-sm text-stone-600">Total Transfer Due</span>
-              <span className="tabular-nums text-2xl font-semibold text-stone-900">
-                {formatPrice(pendingWire.grandTotal)}
-              </span>
+            <div className="no-print border border-stone-200 p-4 space-y-2.5 text-xs">
+              <p className="font-semibold uppercase tracking-wider text-stone-800">
+                Upload Transfer Proof (Optional Now)
+              </p>
+              {pendingWire.proofUrl ? (
+                <div className="flex items-center gap-3">
+                  <img
+                    src={pendingWire.proofUrl}
+                    alt="Uploaded transfer proof"
+                    className="w-16 h-16 object-cover border border-stone-200"
+                  />
+                  <span className="font-medium text-emerald-800">
+                    Proof uploaded — awaiting gallery verification.
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-2 border border-[#1C1917] bg-white px-4 py-2 text-xs font-semibold uppercase tracking-wider cursor-pointer hover:bg-stone-100">
+                    <Upload className="w-3.5 h-3.5" />
+                    {pendingWire.uploading ? 'Uploading...' : 'Select Proof Image'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      disabled={pendingWire.uploading}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        const targetOrder = pendingWire.orders[0];
+                        if (!file || !targetOrder) return;
+                        setPendingWire((prev) =>
+                          prev ? { ...prev, uploading: true, proofError: '' } : prev
+                        );
+                        try {
+                          const dataUrl = await new Promise<string>((resolve, reject) => {
+                            const reader = new FileReader();
+                            reader.onload = () =>
+                              typeof reader.result === 'string'
+                                ? resolve(reader.result)
+                                : reject(new Error('Failed to read file.'));
+                            reader.onerror = () => reject(new Error('Failed to read file.'));
+                            reader.readAsDataURL(file);
+                          });
+                          const res = await api.uploadOrderProof(targetOrder.id, {
+                            fileName: file.name,
+                            mimeType: file.type,
+                            base64Data: dataUrl,
+                          });
+                          setPendingWire((prev) =>
+                            prev ? { ...prev, uploading: false, proofUrl: res.proofUrl } : prev
+                          );
+                          onCompleted(res.order);
+                        } catch (err) {
+                          setPendingWire((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  uploading: false,
+                                  proofError:
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Failed to upload transfer proof.',
+                                }
+                              : prev
+                          );
+                        } finally {
+                          e.target.value = '';
+                        }
+                      }}
+                    />
+                  </label>
+                  {configuredBank?.whatsappNumber && (
+                    <a
+                      href={`https://wa.me/${configuredBank.whatsappNumber.replace(/\D/g, '')}?text=${encodeURIComponent(
+                        `Hello soullmongallery, I just placed order ${pendingWire.orders
+                          .map((o) => o.orderCode)
+                          .join(', ')} (Ref: ${pendingWire.orders[0]?.paymentGatewayRef}).`
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 border border-emerald-700 text-emerald-800 px-4 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-emerald-50"
+                    >
+                      Confirm via WhatsApp
+                    </a>
+                  )}
+                </div>
+              )}
+              {pendingWire.proofError && (
+                <p className="text-red-700">{pendingWire.proofError}</p>
+              )}
+            </div>
+
+            <div className="border-t border-stone-200 pt-4 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-stone-600">Total Order Amount</span>
+                <span className="tabular-nums text-2xl font-semibold text-stone-900">
+                  {formatPrice(pendingWire.grandTotal)}
+                </span>
+              </div>
+              {pendingWire.orders[0]?.paymentStage === 'dp' && (
+                <div className="flex items-center justify-between text-xs font-semibold text-[#1E3A8A] tabular-nums">
+                  <span>
+                    Initial DP ({settings.defaultRentalDpPercent ?? 50}%) to confirm
+                  </span>
+                  <span>
+                    {formatPrice(
+                      Math.round(
+                        (pendingWire.grandTotal * (settings.defaultRentalDpPercent ?? 50)) / 100
+                      )
+                    )}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="no-print flex flex-wrap gap-3 pt-2">
@@ -1012,10 +1207,43 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </div>
               )}
 
+              {/* Delivery Mode Choice when shipping */}
+              {shippingMethod !== 'self_pickup' && (
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-stone-600 mb-2">
+                    Preferred Courier Handling
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShippingMode('self_courier')}
+                      className={`p-2.5 border text-left text-xs ${
+                        shippingMode === 'self_courier'
+                          ? 'border-[#1E3A8A] bg-blue-50/30 font-semibold text-stone-900'
+                          : 'border-stone-200 text-stone-600'
+                      }`}
+                    >
+                      Gallery Courier / Van (In-city fragile handling)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShippingMode('external_cargo')}
+                      className={`p-2.5 border text-left text-xs ${
+                        shippingMode === 'external_cargo'
+                          ? 'border-[#1E3A8A] bg-blue-50/30 font-semibold text-stone-900'
+                          : 'border-stone-200 text-stone-600'
+                      }`}
+                    >
+                      External Fragile Cargo / Expedition
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Payment Method */}
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-stone-600 mb-2.5">
-                  Payment Gateway Method
+                  Payment Method
                 </p>
                 <div className="space-y-2">
                   {checkoutPaymentMethods.map((pm) => (
@@ -1042,6 +1270,37 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     </label>
                   ))}
                 </div>
+                {paymentMethod === 'wire_transfer' && (
+                  <div className="mt-3 pt-3 border-t border-stone-200 space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-600">
+                      Bank Transfer Option
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentStage('full')}
+                        className={`p-2.5 border text-left text-xs ${
+                          paymentStage === 'full'
+                            ? 'border-[#1E3A8A] bg-blue-50/30 font-semibold text-stone-900'
+                            : 'border-stone-200 text-stone-600'
+                        }`}
+                      >
+                        Full Payment (100%)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentStage('dp')}
+                        className={`p-2.5 border text-left text-xs ${
+                          paymentStage === 'dp'
+                            ? 'border-[#1E3A8A] bg-blue-50/30 font-semibold text-stone-900'
+                            : 'border-stone-200 text-stone-600'
+                        }`}
+                      >
+                        Down Payment (DP {settings.defaultRentalDpPercent ?? 50}%)
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1111,11 +1370,23 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   </div>
                 </dl>
 
-                <div className="border-t border-stone-300 pt-4 flex justify-between items-baseline">
-                  <span className="text-sm font-semibold text-stone-900">Total Payment</span>
-                  <span className="tabular-nums text-2xl font-semibold text-stone-900">
-                    {formatPrice(grandTotal)}
-                  </span>
+                <div className="border-t border-stone-300 pt-4 space-y-1.5">
+                  <div className="flex justify-between items-baseline">
+                    <span className="text-sm font-semibold text-stone-900">Total Payment</span>
+                    <span className="tabular-nums text-2xl font-semibold text-stone-900">
+                      {formatPrice(grandTotal)}
+                    </span>
+                  </div>
+                  {paymentMethod === 'wire_transfer' && paymentStage === 'dp' && (
+                    <div className="flex justify-between text-xs font-semibold text-[#1E3A8A] tabular-nums">
+                      <span>Initial DP ({settings.defaultRentalDpPercent ?? 50}%)</span>
+                      <span>
+                        {formatPrice(
+                          Math.round((grandTotal * (settings.defaultRentalDpPercent ?? 50)) / 100)
+                        )}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1149,6 +1420,27 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     ? `Certificates of Authenticity (${activeItems.length} COAs) are included with your acquisition delivery.`
                     : `Certificate of Authenticity (COA) No. ${primaryArtwork.coa.certificateNo} is included with the artwork delivery.`}
                 </p>
+                {onOpenPolicy && (
+                  <p className="text-[11px] text-stone-500 leading-relaxed">
+                    By submitting, you agree to our{' '}
+                    <button
+                      type="button"
+                      onClick={() => onOpenPolicy('terms')}
+                      className="underline text-stone-800 hover:text-[#1E3A8A]"
+                    >
+                      Terms &amp; Service
+                    </button>{' '}
+                    and{' '}
+                    <button
+                      type="button"
+                      onClick={() => onOpenPolicy('privacy')}
+                      className="underline text-stone-800 hover:text-[#1E3A8A]"
+                    >
+                      Privacy Policy
+                    </button>
+                    .
+                  </p>
+                )}
               </div>
             </div>
           </form>

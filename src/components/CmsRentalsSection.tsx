@@ -230,7 +230,7 @@ export const CmsRentalsSection: React.FC<CmsRentalsSectionProps> = ({
         <div>
           <h2 className="font-serif-display uppercase text-2xl font-semibold text-stone-900 flex items-center gap-2">
             <CalendarDays className="w-5 h-5 text-[#1E3A8A]" />
-            Artwork & Decor Rentals
+            Rent
           </h2>
           <p className="text-xs text-stone-500 mt-1">
             Manual bank transfer verification, flexible DP & remaining balance tracking, inspection photos (front, back, frame, corner), and gallery courier / fragile cargo coordination.

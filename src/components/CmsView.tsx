@@ -59,6 +59,7 @@ import type {
   SystemSettings,
 } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
+import { CmsOrdersSection } from './CmsOrdersSection';
 import { CmsRentalsSection } from './CmsRentalsSection';
 
 interface CmsViewProps {
@@ -2338,7 +2339,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <h4 className="font-semibold text-xs uppercase tracking-wider text-stone-800 flex items-center gap-1.5">
                             <CalendarDays className="w-3.5 h-3.5 text-[#1E3A8A]" />
-                            Artwork & Decor Rental Settings
+                            Rent Settings
                           </h4>
                           <label className="flex items-center gap-2 font-medium text-stone-800 cursor-pointer">
                             <input
@@ -3268,212 +3269,12 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
           {/* TAB 4: ORDERS & DEPOSITS */}
           {activeTab === 'orders' && overview && (
             <div className="space-y-8">
-              <section className="bg-white border border-stone-200 p-6 space-y-4">
-                <div className="flex items-center justify-between border-b border-stone-200 pb-3">
-                  <h2 className="font-serif-display uppercase text-2xl font-semibold text-stone-900">
-                    Orders, Wooden Crating & Shipping
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="no-print inline-flex items-center gap-1.5 border border-stone-300 px-3 py-1.5 text-xs font-medium hover:bg-stone-50"
-                  >
-                    <Printer className="w-3.5 h-3.5" /> Print Summary
-                  </button>
-                </div>
-
-                {overview.orders.length === 0 ? (
-                  <p className="text-xs text-stone-500">No orders recorded yet.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {overview.orders.map((ord) => (
-                      <div key={ord.id} className="border border-stone-200 p-4 text-xs space-y-3">
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div>
-                            <p className="text-stone-500 tabular-nums">
-                              {ord.orderCode} · {ord.type === 'auction_win' ? 'Auction Winner' : 'Direct Purchase'}
-                            </p>
-                            <p className="font-semibold text-sm text-stone-900 mt-0.5">
-                              {ord.artworkTitle} — {ord.buyerName} ({ord.buyerEmail})
-                            </p>
-                            <p className="text-stone-600 mt-0.5">
-                              {ord.shippingMethod === 'self_pickup'
-                                ? `Self-Pickup (${ord.shippingDetails.pickupDate || 'Flexible schedule'})`
-                                : `Freight ${ord.shippingDetails.destinationCity} (${ord.shippingDetails.chargeableWeightKg} kg${ord.shippingDetails.woodenCrateSelected ? ' + Wooden Crate' : ''})`}
-                            </p>
-                          </div>
-                          <div className="text-right tabular-nums">
-                            <p className="text-base font-semibold text-stone-900">
-                              {formatPrice(ord.totalAmount)}
-                            </p>
-                            <p className="text-[11px] text-stone-500">{ord.paymentGatewayRef}</p>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-stone-100">
-                          <select
-                            aria-label="Payment status"
-                            value={ord.paymentStatus}
-                            onChange={async (e) => {
-                              await api.adminUpdateOrder(ord.id, {
-                                paymentStatus: e.target.value as Order['paymentStatus'],
-                              });
-                              notifyAction(`Payment status for ${ord.orderCode} updated.`);
-                            }}
-                            className="border border-stone-300 px-2.5 py-1.5 bg-white"
-                          >
-                            <option value="pending">Payment: Pending</option>
-                            <option value="paid">Payment: Paid</option>
-                            <option value="failed">Payment: Failed</option>
-                            <option value="refunded">Payment: Refunded</option>
-                          </select>
-
-                          <select
-                            aria-label="Fulfillment status"
-                            value={ord.fulfillmentStatus}
-                            onChange={async (e) => {
-                              await api.adminUpdateOrder(ord.id, {
-                                fulfillmentStatus: e.target.value as Order['fulfillmentStatus'],
-                              });
-                              notifyAction(`Fulfillment status for ${ord.orderCode} updated.`);
-                            }}
-                            className="border border-stone-300 px-2.5 py-1.5 bg-white"
-                          >
-                            <option value="awaiting_payment">Awaiting Payment</option>
-                            <option value="crating">Wooden Crating</option>
-                            <option value="ready_for_pickup">Ready for Self-Pickup</option>
-                            <option value="shipped">In Transit</option>
-                            <option value="completed">Delivered / Completed</option>
-                          </select>
-
-                          <div className="flex items-center gap-1.5 ml-auto">
-                            <input
-                              type="text"
-                              placeholder="Freight Tracking No."
-                              value={trackingInputs[ord.id] ?? ord.trackingNumber ?? ''}
-                              onChange={(e) =>
-                                setTrackingInputs({ ...trackingInputs, [ord.id]: e.target.value })
-                              }
-                              className="border border-stone-300 px-2.5 py-1.5 w-40"
-                            />
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await api.adminUpdateOrder(ord.id, {
-                                  trackingNumber: trackingInputs[ord.id] ?? ord.trackingNumber ?? '',
-                                });
-                                notifyAction(`Tracking number for ${ord.orderCode} saved.`);
-                              }}
-                              className="bg-[#1C1917] text-white px-3 py-1.5 font-medium"
-                            >
-                              Save Tracking
-                            </button>
-                            {ord.paymentStatus !== 'paid' && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPaymentInstructionDrafts((prev) => ({
-                                    ...prev,
-                                    [ord.id]: prev[ord.id]?.open
-                                      ? { ...prev[ord.id], open: false }
-                                      : {
-                                          subject: `Payment Instructions — ${ord.orderCode}`,
-                                          message: `Please complete payment for ${ord.artworkTitle}.\n\nInvoice: ${ord.orderCode}\nAmount due: ${formatPrice(ord.totalAmount)}\nReference: ${ord.paymentGatewayRef}\n\nPlease reply to ${settingsDraft?.orderEmail || 'order@soullmongallery.com'} with your transfer confirmation and reference.`,
-                                          open: true,
-                                        },
-                                  }));
-                                }}
-                                className="border border-[#1E3A8A] text-[#1E3A8A] px-3 py-1.5 font-medium"
-                              >
-                                Email Payment Instructions
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        {paymentInstructionDrafts[ord.id]?.open && (
-                          <form
-                            onSubmit={async (e) => {
-                              e.preventDefault();
-                              const draft = paymentInstructionDrafts[ord.id];
-                              if (!draft?.message.trim()) return;
-                              try {
-                                const res = await api.adminSendOrderPaymentInstructions(ord.id, {
-                                  subject: draft.subject,
-                                  message: draft.message,
-                                });
-                                setPaymentInstructionDrafts((prev) => ({
-                                  ...prev,
-                                  [ord.id]: { ...draft, open: false },
-                                }));
-                                notifyAction(
-                                  res.emailed
-                                    ? `Payment instructions emailed to ${ord.buyerEmail}.`
-                                    : `Payment instructions created; email delivery unavailable.`
-                                );
-                              } catch (err) {
-                                setCmsError(
-                                  err instanceof Error
-                                    ? err.message
-                                    : 'Failed to send payment instructions.'
-                                );
-                              }
-                            }}
-                            className="grid grid-cols-1 md:grid-cols-12 gap-2 bg-[#FBF9F5] border border-stone-200 p-3"
-                          >
-                            <input
-                              value={paymentInstructionDrafts[ord.id]?.subject || ''}
-                              onChange={(e) =>
-                                setPaymentInstructionDrafts((prev) => ({
-                                  ...prev,
-                                  [ord.id]: {
-                                    ...prev[ord.id],
-                                    subject: e.target.value,
-                                  },
-                                }))
-                              }
-                              className="md:col-span-4 border border-stone-300 bg-white px-2.5 py-1.5"
-                              placeholder="Email subject"
-                              required
-                            />
-                            <textarea
-                              value={paymentInstructionDrafts[ord.id]?.message || ''}
-                              onChange={(e) =>
-                                setPaymentInstructionDrafts((prev) => ({
-                                  ...prev,
-                                  [ord.id]: {
-                                    ...prev[ord.id],
-                                    message: e.target.value,
-                                  },
-                                }))
-                              }
-                              className="md:col-span-6 border border-stone-300 bg-white px-2.5 py-1.5"
-                              rows={4}
-                              required
-                            />
-                            <div className="md:col-span-2 flex gap-2">
-                              <button type="submit" className="bg-[#1E3A8A] text-white px-3 py-1.5">
-                                Send Email
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPaymentInstructionDrafts((prev) => ({
-                                    ...prev,
-                                    [ord.id]: { ...prev[ord.id], open: false },
-                                  }))
-                                }
-                                className="border border-stone-300 px-3 py-1.5"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          </form>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
+              <CmsOrdersSection
+                orders={overview.orders}
+                orderEmail={settingsDraft?.orderEmail || 'order@soullmongallery.com'}
+                onUpdated={(msg) => notifyAction(msg)}
+                onError={(msg) => setCmsError(msg)}
+              />
 
               <section className="bg-white border border-stone-200 p-6 space-y-4">
                 <h2 className="font-serif-display uppercase text-2xl font-semibold text-stone-900 border-b border-stone-200 pb-3">
@@ -3795,7 +3596,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                 {/* Manual Bank Transfer & Rental DP Settings */}
                 <div className="pt-4 border-t border-stone-200 space-y-3">
                   <p className="font-semibold text-xs uppercase tracking-wider text-stone-800">
-                    Manual Bank Transfer & Rental DP Settings
+                    Manual Bank Transfer & Rent DP Settings
                   </p>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                     <div>
@@ -3862,7 +3663,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                       />
                     </div>
                     <div>
-                      <label className="block text-stone-600 mb-1">Default Rental DP (%)</label>
+                      <label className="block text-stone-600 mb-1">Default Rent DP (%)</label>
                       <input
                         type="number"
                         min={10}

@@ -326,6 +326,8 @@ export const api = {
     buyerEmail: string;
     buyerPhone: string;
     paymentMethod: string;
+    paymentStage?: RentalPaymentStage;
+    shippingMode?: RentalShippingMode;
     currency?: SupportedCurrency;
     shipping: {
       method: ShippingMethod;
@@ -352,6 +354,8 @@ export const api = {
     orderId: string,
     payload: {
       paymentMethod?: string;
+      paymentStage?: RentalPaymentStage;
+      shippingMode?: RentalShippingMode;
       buyerPhone?: string;
       currency?: SupportedCurrency;
       shipping?: {
@@ -373,6 +377,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  uploadOrderProof: (
+    orderId: string,
+    payload: { fileName: string; mimeType: string; base64Data: string }
+  ) =>
+    apiRequest<{ order: Order; proofUrl: string }>(
+      `/api/orders/${encodeURIComponent(orderId)}/proof`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 
   getOrderStatus: (orderId: string) =>
     apiRequest<{ order: Order }>(`/api/orders/${encodeURIComponent(orderId)}/status`),
@@ -580,8 +596,15 @@ export const api = {
     id: string,
     payload: {
       paymentStatus?: Order['paymentStatus'];
+      paymentStage?: RentalPaymentStage;
+      amountPaidIdr?: number;
+      balanceDueDate?: string;
       fulfillmentStatus?: Order['fulfillmentStatus'];
+      shippingMode?: RentalShippingMode;
+      courierName?: string;
       trackingNumber?: string;
+      trackingNotes?: string;
+      etaText?: string;
     }
   ) =>
     apiRequest<{ order: Order }>(`/api/admin/orders/${id}`, {
@@ -589,6 +612,29 @@ export const api = {
       body: JSON.stringify(payload),
       tokenMode: 'admin',
     }),
+
+  adminUploadOrderPhoto: (
+    id: string,
+    payload: { fileName: string; mimeType: string; base64Data: string }
+  ) =>
+    apiRequest<{ order: Order; imageUrl: string }>(
+      `/api/admin/orders/${encodeURIComponent(id)}/photos`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        tokenMode: 'admin',
+      }
+    ),
+
+  adminDeleteOrderPhoto: (id: string, payload: { imageUrl: string }) =>
+    apiRequest<{ order: Order }>(
+      `/api/admin/orders/${encodeURIComponent(id)}/photos`,
+      {
+        method: 'DELETE',
+        body: JSON.stringify(payload),
+        tokenMode: 'admin',
+      }
+    ),
 
   adminUpdateRental: (
     id: string,

@@ -1225,6 +1225,15 @@ app.post(
               ? 'ready_for_pickup'
               : 'crating';
 
+        const paymentStage: RentalPaymentStage =
+          req.body?.paymentStage === 'dp' ? 'dp' : 'full';
+        const shippingMode: RentalShippingMode =
+          req.body?.shippingMode === 'pickup' || shippingMethod === 'self_pickup'
+            ? 'pickup'
+            : req.body?.shippingMode === 'external_cargo'
+              ? 'external_cargo'
+              : 'self_courier';
+
         for (let idx = 0; idx < artworks.length; idx++) {
           const artwork = artworks[idx];
           const itemQuote = calculateShippingQuote(artwork, db.settings, {
@@ -1234,6 +1243,7 @@ app.post(
             insuranceSelected: Boolean(shipping.insuranceSelected),
             declaredValue: artwork.priceIdr,
           });
+          const itemTotal = artwork.priceIdr + itemQuote.totalShippingCost;
 
           const newOrder: Order = {
             id: `ord-${crypto.randomBytes(4).toString('hex')}`,
@@ -1249,6 +1259,7 @@ app.post(
             itemPrice: artwork.priceIdr,
             depositApplied: 0,
             shippingMethod,
+            shippingMode,
             shippingDetails: {
               destinationCity: itemQuote.destinationCity,
               address:
@@ -1266,11 +1277,15 @@ app.post(
               pickupDate: sanitizeText(shipping.pickupDate, 40),
               pickupSlot: sanitizeText(shipping.pickupSlot, 40),
             },
-            totalAmount: artwork.priceIdr + itemQuote.totalShippingCost,
+            totalAmount: itemTotal,
             paymentStatus: initialPaymentStatus,
             fulfillmentStatus: initialFulfillmentStatus,
             paymentMethod,
             paymentGatewayRef,
+            paymentStage,
+            amountPaidIdr: initialPaymentStatus === 'paid' ? itemTotal : 0,
+            remainingBalanceIdr: initialPaymentStatus === 'paid' ? 0 : itemTotal,
+            preShipPhotos: [],
             createdAt: nowIso,
             updatedAt: nowIso,
           };
@@ -1508,9 +1523,21 @@ app.post(
       }
     }
 
+    if (req.body?.paymentStage === 'dp' || req.body?.paymentStage === 'full') {
+      order.paymentStage = req.body.paymentStage;
+    }
+    if (
+      req.body?.shippingMode === 'self_courier' ||
+      req.body?.shippingMode === 'external_cargo' ||
+      req.body?.shippingMode === 'pickup'
+    ) {
+      order.shippingMode = req.body.shippingMode;
+    }
     if (isWireTransfer) {
       order.paymentStatus = 'pending';
       order.fulfillmentStatus = 'awaiting_payment';
+      order.amountPaidIdr = order.amountPaidIdr ?? 0;
+      order.remainingBalanceIdr = Math.max(0, order.totalAmount - (order.amountPaidIdr ?? 0));
       order.updatedAt = new Date().toISOString();
       await saveDb();
       void sendOrderConfirmationEmail([order], db.settings).catch(() => undefined);
@@ -3238,7 +3265,15 @@ app.get('/api/coa-doc/:filename', async (req, res) => {
 
 async function validateAndStoreImage(
   body: unknown,
-  prefix: 'preview' | 'artwork' | 'editorial' | 'avatar' | 'rental-proof' | 'rental-insp'
+  prefix:
+    | 'preview'
+    | 'artwork'
+    | 'editorial'
+    | 'avatar'
+    | 'rental-proof'
+    | 'rental-insp'
+    | 'order-proof'
+    | 'order-insp'
 ): Promise<{ imageUrl?: string; fileName?: string; ext?: string; sizeBytes?: number; error?: string }> {
   const payload = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const mimeTypeRaw = sanitizeText(payload.mimeType, 80).toLowerCase();
@@ -3651,6 +3686,104 @@ app.post(
   }
 );
 
+app.post(
+  '/api/orders/:id/proof',
+  requireAuth,
+  rateLimit({ windowMs: 60000, max: 20, keyPrefix: 'order_proof' }),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const order = db.orders.find((o) => o.id === req.params.id);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const isAdmin = req.user!.role === 'owner' || req.user!.role === 'staff';
+    if (!isAdmin && order.buyerId !== req.user!.id) {
+      res.status(403).json({ error: 'You do not have permission to upload proof for this order.' });
+      return;
+    }
+
+    const stored = await validateAndStoreImage(req.body, 'order-proof');
+    if (stored.error || !stored.imageUrl) {
+      res.status(400).json({ error: stored.error || 'Failed to upload transfer proof.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    order.proofUrl = stored.imageUrl;
+    order.proofUploadedAt = nowIso;
+    order.updatedAt = nowIso;
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: isAdmin ? (req.user!.role === 'owner' ? 'owner' : 'staff') : 'buyer',
+      action: 'UPLOAD_ORDER_PROOF',
+      targetType: 'order',
+      targetId: order.id,
+      details: `Uploaded transfer proof for ${order.orderCode} (${stored.fileName}).`,
+    });
+    await saveDb();
+    broadcastSse('artwork:updated', { orderId: order.id });
+    res.json({ order, proofUrl: stored.imageUrl });
+  }
+);
+
+app.post(
+  '/api/admin/orders/:id/photos',
+  requireAdmin('orders'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const order = db.orders.find((o) => o.id === req.params.id);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const stored = await validateAndStoreImage(req.body, 'order-insp');
+    if (stored.error || !stored.imageUrl) {
+      res.status(400).json({ error: stored.error || 'Failed to upload inspection photo.' });
+      return;
+    }
+
+    order.preShipPhotos = [...(order.preShipPhotos || []), stored.imageUrl].slice(0, 12);
+    order.updatedAt = new Date().toISOString();
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+      action: 'UPLOAD_ORDER_INSPECTION_PHOTO',
+      targetType: 'order',
+      targetId: order.id,
+      details: `Added pre-shipment photo for ${order.orderCode}.`,
+    });
+    await saveDb();
+    res.json({ order, imageUrl: stored.imageUrl });
+  }
+);
+
+app.delete(
+  '/api/admin/orders/:id/photos',
+  requireAdmin('orders'),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const order = db.orders.find((o) => o.id === req.params.id);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const imageUrl = sanitizeText(req.body?.imageUrl, 300);
+    if (!imageUrl) {
+      res.status(400).json({ error: 'Image URL is required.' });
+      return;
+    }
+    order.preShipPhotos = (order.preShipPhotos || []).filter((u) => u !== imageUrl);
+    order.updatedAt = new Date().toISOString();
+    await saveDb();
+    res.json({ order });
+  }
+);
+
 app.patch('/api/admin/orders/:id', requireAdmin('orders'), async (req: AuthenticatedRequest, res) => {
   const db = loadDb();
   const order = db.orders.find((o) => o.id === req.params.id);
@@ -3659,13 +3792,77 @@ app.patch('/api/admin/orders/:id', requireAdmin('orders'), async (req: Authentic
     return;
   }
 
+  const nowIso = new Date().toISOString();
   const prevPaymentStatus = order.paymentStatus;
-  if (req.body?.paymentStatus) order.paymentStatus = req.body.paymentStatus;
-  if (req.body?.fulfillmentStatus) order.fulfillmentStatus = req.body.fulfillmentStatus;
+  if (
+    req.body?.paymentStatus === 'pending' ||
+    req.body?.paymentStatus === 'dp_paid' ||
+    req.body?.paymentStatus === 'paid' ||
+    req.body?.paymentStatus === 'failed' ||
+    req.body?.paymentStatus === 'refunded'
+  ) {
+    order.paymentStatus = req.body.paymentStatus;
+  }
+  if (req.body?.paymentStage === 'dp' || req.body?.paymentStage === 'full') {
+    order.paymentStage = req.body.paymentStage;
+  }
+  if (req.body?.amountPaidIdr !== undefined) {
+    const amt = Math.max(0, Math.round(Number(req.body.amountPaidIdr) || 0));
+    order.amountPaidIdr = Math.min(amt, order.totalAmount);
+  } else if (order.paymentStatus === 'paid' && (order.amountPaidIdr ?? 0) < order.totalAmount) {
+    order.amountPaidIdr = order.totalAmount;
+  } else if (order.paymentStatus === 'pending' || order.paymentStatus === 'failed') {
+    order.amountPaidIdr = 0;
+  }
+  order.remainingBalanceIdr = Math.max(0, order.totalAmount - (order.amountPaidIdr ?? 0));
+
+  if (req.body?.balanceDueDate !== undefined) {
+    const parsedDue = parseIsoDateOnly(req.body.balanceDueDate);
+    order.balanceDueDate = parsedDue || undefined;
+  }
+
+  if (
+    (order.paymentStatus === 'dp_paid' || order.paymentStatus === 'paid') &&
+    prevPaymentStatus !== order.paymentStatus
+  ) {
+    order.verifiedBy = req.user!.name;
+    order.verifiedAt = nowIso;
+  }
+
+  if (
+    req.body?.fulfillmentStatus === 'awaiting_payment' ||
+    req.body?.fulfillmentStatus === 'crating' ||
+    req.body?.fulfillmentStatus === 'packed' ||
+    req.body?.fulfillmentStatus === 'ready_for_pickup' ||
+    req.body?.fulfillmentStatus === 'shipped' ||
+    req.body?.fulfillmentStatus === 'completed'
+  ) {
+    order.fulfillmentStatus = req.body.fulfillmentStatus;
+    if (order.fulfillmentStatus === 'shipped' && !order.shippedAt) {
+      order.shippedAt = nowIso;
+    }
+  }
+  if (
+    req.body?.shippingMode === 'self_courier' ||
+    req.body?.shippingMode === 'external_cargo' ||
+    req.body?.shippingMode === 'pickup'
+  ) {
+    order.shippingMode = req.body.shippingMode;
+    order.shippingMethod = req.body.shippingMode === 'pickup' ? 'self_pickup' : 'cargo_volumetric';
+  }
+  if (req.body?.courierName !== undefined) {
+    order.courierName = sanitizeText(req.body.courierName, 120) || undefined;
+  }
   if (req.body?.trackingNumber !== undefined) {
     order.trackingNumber = sanitizeText(req.body.trackingNumber, 80);
   }
-  order.updatedAt = new Date().toISOString();
+  if (req.body?.trackingNotes !== undefined) {
+    order.trackingNotes = sanitizeText(req.body.trackingNotes, 500) || undefined;
+  }
+  if (req.body?.etaText !== undefined) {
+    order.etaText = sanitizeText(req.body.etaText, 120) || undefined;
+  }
+  order.updatedAt = nowIso;
 
   if (order.paymentStatus === 'paid') {
     const art = db.artworks.find((a) => a.id === order.artworkId);
@@ -3675,15 +3872,22 @@ app.patch('/api/admin/orders/:id', requireAdmin('orders'), async (req: Authentic
     }
   }
 
+  const balanceMsg =
+    (order.remainingBalanceIdr ?? 0) > 0 && order.paymentStatus === 'dp_paid'
+      ? ` Remaining balance: Rp ${Math.round(order.remainingBalanceIdr ?? 0).toLocaleString('id-ID')}${
+          order.balanceDueDate ? ` (due ${order.balanceDueDate})` : ''
+        }.`
+      : '';
+
   createNotification(
     db,
     {
       userId: order.buyerId,
       type: 'order',
       title: `Order Update ${order.orderCode}`,
-      message: `Shipping status: ${order.fulfillmentStatus}${
+      message: `Payment: ${order.paymentStatus.replace(/_/g, ' ')} · Shipping: ${order.fulfillmentStatus.replace(/_/g, ' ')}${
         order.trackingNumber ? ` · Tracking: ${order.trackingNumber}` : ''
-      }.`,
+      }.${balanceMsg}`,
       artworkId: order.artworkId,
       orderId: order.id,
     },
@@ -3697,7 +3901,7 @@ app.patch('/api/admin/orders/:id', requireAdmin('orders'), async (req: Authentic
     action: 'UPDATE_ORDER',
     targetType: 'order',
     targetId: order.id,
-    details: `Updated ${order.orderCode}: payment=${order.paymentStatus}, fulfillment=${order.fulfillmentStatus}.`,
+    details: `Updated ${order.orderCode}: payment=${order.paymentStatus}, paid=${order.amountPaidIdr ?? 0}, fulfillment=${order.fulfillmentStatus}.`,
   });
   await saveDb();
 

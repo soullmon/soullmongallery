@@ -28,6 +28,7 @@ import { BuyerAuthModal } from './components/BuyerAuthModal';
 import { CartDrawerModal } from './components/CartDrawerModal';
 import { CollectorProfileView } from './components/CollectorProfileView';
 import { RentalBookingModal } from './components/RentalBookingModal';
+import { ServicesTermsView } from './components/ServicesTermsView';
 
 const CurrencySwitcher: React.FC<{ fullWidth?: boolean }> = ({ fullWidth = false }) => {
   const { currency, setCurrency } = useCurrency();
@@ -119,6 +120,8 @@ type ActiveRoute =
   | 'collectors'
   | 'portal'
   | 'profile'
+  | 'services'
+  | 'privacy'
   | 'cms';
 
 function detectInitialRoute(): ActiveRoute {
@@ -129,6 +132,22 @@ function detectInitialRoute(): ActiveRoute {
   }
   if (pathname === '/profile' || hash === '#profile' || new URLSearchParams(search).has('profile')) {
     return 'profile';
+  }
+  if (
+    pathname === '/privacy' ||
+    hash === '#privacy' ||
+    new URLSearchParams(search).has('privacy')
+  ) {
+    return 'privacy';
+  }
+  if (
+    pathname === '/services' ||
+    pathname === '/terms' ||
+    hash === '#services' ||
+    hash === '#terms' ||
+    new URLSearchParams(search).has('services')
+  ) {
+    return 'services';
   }
   return 'catalog';
 }
@@ -639,6 +658,8 @@ export const App: React.FC = () => {
                 id: 'portal' as const,
                 label: `Orders & COA${unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}`,
               },
+              { id: 'services' as const, label: 'Terms & Service' },
+              { id: 'privacy' as const, label: 'Privacy Policy' },
             ].map((item) => (
               <button
                 type="button"
@@ -805,6 +826,7 @@ export const App: React.FC = () => {
                 onAddToCart={handleAddToCart}
                 onSelectArtwork={(art) => setSelectedArtworkId(art.id)}
                 onJumpToLiveAuctions={() => navigate('auctions')}
+                onOpenPolicy={(tab) => navigate(tab === 'privacy' ? 'privacy' : 'services')}
               />
             )}
 
@@ -892,6 +914,14 @@ export const App: React.FC = () => {
               />
             )}
 
+            {(route === 'services' || route === 'privacy') && (
+              <ServicesTermsView
+                settings={bootstrap.settings}
+                initialTab={route === 'privacy' ? 'privacy' : 'terms'}
+                onTabChange={(tab) => navigate(tab === 'privacy' ? 'privacy' : 'services')}
+              />
+            )}
+
             {route === 'cms' && (
               <CmsView
                 onDataMutated={() => {
@@ -905,8 +935,8 @@ export const App: React.FC = () => {
       </main>
 
       {/* Clean Minimal Footer */}
-      <footer className="no-print border-t border-stone-200 bg-white mt-auto">
-        <div className="max-w-[1380px] mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500 text-center sm:text-left">
+      <footer className="no-print border-t border-white/10 bg-black text-stone-400 mt-auto">
+        <div className="max-w-[1380px] mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-center sm:text-left">
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1">
             <span>
               © 2026{' '}
@@ -914,37 +944,63 @@ export const App: React.FC = () => {
                 href={`https://${bootstrap?.settings?.galleryDomain || 'soullmongallery.com'}`}
                 target="_blank"
                 rel="noreferrer"
-                className="hover:text-stone-900 transition-colors"
+                className="text-stone-300 hover:text-white transition-colors"
               >
                 {bootstrap?.settings?.galleryDomain || 'soullmongallery.com'}
               </a>
             </span>
-            <span className="text-stone-300">·</span>
+            <span className="text-stone-600">·</span>
             <span>
               Orders:{' '}
               <a
                 href={`mailto:${bootstrap?.settings?.orderEmail || 'order@soullmongallery.com'}`}
-                className="hover:text-stone-900 transition-colors"
+                className="text-stone-300 hover:text-white transition-colors"
               >
                 {bootstrap?.settings?.orderEmail || 'order@soullmongallery.com'}
               </a>
             </span>
-            <span className="text-stone-300">·</span>
+            <span className="text-stone-600">·</span>
             <span>
               Services & Partnerships:{' '}
               <a
                 href={`mailto:${bootstrap?.settings?.studioEmail || 'studio@soullmongallery.com'}`}
-                className="hover:text-stone-900 transition-colors"
+                className="text-stone-300 hover:text-white transition-colors"
               >
                 {bootstrap?.settings?.studioEmail || 'studio@soullmongallery.com'}
               </a>
             </span>
           </div>
-          <div className="flex items-center gap-6">
-            <button type="button" onClick={() => navigate('auctions')} className="hover:text-stone-900">
+          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-x-6 gap-y-2 text-stone-300">
+            <button
+              type="button"
+              onClick={() => navigate('services')}
+              className={`hover:text-white transition-colors ${
+                route === 'services' ? 'text-white font-semibold underline underline-offset-4' : ''
+              }`}
+            >
+              Services &amp; Terms
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('privacy')}
+              className={`hover:text-white transition-colors ${
+                route === 'privacy' ? 'text-white font-semibold underline underline-offset-4' : ''
+              }`}
+            >
+              Privacy Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('auctions')}
+              className="hover:text-white transition-colors"
+            >
               Auction Rules
             </button>
-            <button type="button" onClick={() => navigate('portal')} className="hover:text-stone-900">
+            <button
+              type="button"
+              onClick={() => navigate('portal')}
+              className="hover:text-white transition-colors"
+            >
               Verify COA
             </button>
           </div>
@@ -1021,6 +1077,10 @@ export const App: React.FC = () => {
           setAuthPromptNotice('Sign in or register a collector account to request a rental booking.');
           setAuthModalOpen(true);
         }}
+        onOpenPolicy={(tab) => {
+          setRentalArtwork(null);
+          navigate(tab === 'privacy' ? 'privacy' : 'services');
+        }}
         onCompleted={() => {
           fetchBootstrap();
           fetchBuyerOverview();
@@ -1054,6 +1114,10 @@ export const App: React.FC = () => {
           onRequireAuth={() => {
             setAuthPromptNotice('Sign in or create a collector account to complete your purchase.');
             setAuthModalOpen(true);
+          }}
+          onOpenPolicy={(tab) => {
+            setCheckoutState((s) => ({ ...s, open: false }));
+            navigate(tab === 'privacy' ? 'privacy' : 'services');
           }}
           onCompleted={(_order, purchasedIds) => {
             if (purchasedIds && purchasedIds.length > 0) {

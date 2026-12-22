@@ -31,6 +31,7 @@ interface RentalBookingModalProps {
   user: AuthSessionUser | null;
   onClose: () => void;
   onRequireAuth: () => void;
+  onOpenPolicy?: (tab: 'terms' | 'privacy') => void;
   onCompleted: (rental: RentalBooking) => void;
 }
 
@@ -67,6 +68,7 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
   user,
   onClose,
   onRequireAuth,
+  onOpenPolicy,
   onCompleted,
 }) => {
   const { formatPrice } = useCurrency();
@@ -275,7 +277,7 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
           <div>
             <p className="text-[11px] uppercase tracking-widest text-stone-500 flex items-center gap-1.5">
               <CalendarDays className="w-3.5 h-3.5 text-[#1E3A8A]" />
-              Artwork & Decor Rental · Manual Bank Transfer
+              Rent · Manual Bank Transfer
             </p>
             <h2 className="font-serif-display uppercase text-xl sm:text-2xl font-semibold text-stone-900">
               {artwork.title}
@@ -777,21 +779,44 @@ export const RentalBookingModal: React.FC<RentalBookingModalProps> = ({
                   </button>
                 </div>
               ) : (
-                <div className="flex items-center justify-end gap-3 pt-2 border-t border-stone-200">
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="border border-stone-300 px-4 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting || quoteLoading || !quote}
-                    className="bg-[#1C1917] text-white px-6 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] disabled:opacity-40 transition-colors"
-                  >
-                    {submitting ? 'Creating Booking...' : 'Create Booking & See Transfer Info'}
-                  </button>
+                <div className="space-y-3 pt-2 border-t border-stone-200">
+                  {onOpenPolicy && (
+                    <p className="text-[11px] text-stone-500">
+                      By submitting this rental request, you agree to our{' '}
+                      <button
+                        type="button"
+                        onClick={() => onOpenPolicy('terms')}
+                        className="underline text-stone-800 hover:text-[#1E3A8A]"
+                      >
+                        Terms &amp; Service
+                      </button>{' '}
+                      and{' '}
+                      <button
+                        type="button"
+                        onClick={() => onOpenPolicy('privacy')}
+                        className="underline text-stone-800 hover:text-[#1E3A8A]"
+                      >
+                        Privacy Policy
+                      </button>
+                      .
+                    </p>
+                  )}
+                  <div className="flex items-center justify-end gap-3">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="border border-stone-300 px-4 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submitting || quoteLoading || !quote}
+                      className="bg-[#1C1917] text-white px-6 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] disabled:opacity-40 transition-colors"
+                    >
+                      {submitting ? 'Creating Booking...' : 'Create Booking & See Transfer Info'}
+                    </button>
+                  </div>
                 </div>
               )}
             </form>

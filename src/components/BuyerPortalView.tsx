@@ -55,6 +55,40 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
   const [verifying, setVerifying] = useState(false);
   const [uploadingProofId, setUploadingProofId] = useState<string | null>(null);
   const [proofError, setProofError] = useState('');
+  const [uploadingOrderProofId, setUploadingOrderProofId] = useState<string | null>(null);
+  const [orderProofError, setOrderProofError] = useState('');
+
+  const handleUploadOrderProof = async (
+    orderId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setOrderProofError('');
+    setUploadingOrderProofId(orderId);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === 'string'
+            ? resolve(reader.result)
+            : reject(new Error('Failed to read file.'));
+        reader.onerror = () => reject(new Error('Failed to read file.'));
+        reader.readAsDataURL(file);
+      });
+      await api.uploadOrderProof(orderId, {
+        fileName: file.name,
+        mimeType: file.type,
+        base64Data: dataUrl,
+      });
+      onRentalUpdated?.();
+    } catch (err) {
+      setOrderProofError(err instanceof Error ? err.message : 'Failed to upload transfer proof.');
+    } finally {
+      setUploadingOrderProofId(null);
+      e.target.value = '';
+    }
+  };
 
   const handleUploadRentalProof = async (
     rentalId: string,
@@ -200,6 +234,12 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                 Orders & Shipment Tracking
               </h2>
 
+              {orderProofError && (
+                <p className="text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-2">
+                  {orderProofError}
+                </p>
+              )}
+
               {orders.length === 0 ? (
                 <p className="text-sm text-stone-500">
                   No direct purchase orders or auction wins recorded yet.
@@ -208,33 +248,66 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                 <div className="space-y-4">
                   {orders.map((order) => {
                     const art = artworks.find((a) => a.id === order.artworkId);
+                    const paidIdr =
+                      order.amountPaidIdr ?? (order.paymentStatus === 'paid' ? order.totalAmount : 0);
+                    const remainingIdr =
+                      order.remainingBalanceIdr ?? Math.max(0, order.totalAmount - paidIdr);
+                    const modeKey =
+                      order.shippingMode ||
+                      (order.shippingMethod === 'self_pickup' ? 'pickup' : 'self_courier');
+                    const needsPayment =
+                      order.paymentStatus === 'pending' || order.paymentStatus === 'dp_paid';
+                    const paymentLabel: Record<Order['paymentStatus'], string> = {
+                      pending: 'Pending',
+                      dp_paid: 'DP Confirmed',
+                      paid: 'Paid in Full',
+                      failed: 'Failed',
+                      refunded: 'Refunded',
+                    };
+                    const fulfillmentLabel: Record<Order['fulfillmentStatus'], string> = {
+                      awaiting_payment: 'Awaiting Payment',
+                      crating: 'Wooden Crating',
+                      packed: 'Packed',
+                      ready_for_pickup: 'Ready for Pickup',
+                      shipped: 'Shipped',
+                      completed: 'Completed',
+                    };
                     return (
-                      <div key={order.id} className="border border-stone-200 p-4 sm:p-5 space-y-4">
+                      <div key={order.id} className="border border-stone-200 p-4 sm:p-5 space-y-3">
                         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 sm:gap-3 border-b border-stone-100 pb-3">
                           <div className="min-w-0">
                             <p className="text-xs text-stone-500">
-                              {order.orderCode} · {formatDateTime(order.createdAt)}
+                              {order.orderCode} · {order.type === 'auction_win' ? 'Auction Win' : 'Direct Purchase'} · {formatDateTime(order.createdAt)}
                             </p>
                             <h3 className="font-serif-display uppercase text-lg sm:text-xl font-semibold text-stone-900 mt-0.5">
                               {order.artworkTitle}
                             </h3>
                           </div>
-                          <div className="sm:text-right shrink-0">
-                            <p className="font-sans tabular-nums text-base sm:text-lg font-semibold text-stone-900">
+                          <div className="sm:text-right shrink-0 tabular-nums">
+                            <p className="font-sans text-base sm:text-lg font-semibold text-stone-900">
                               {formatPrice(order.totalAmount)}
                             </p>
                             <p className="text-xs font-medium text-[#1E3A8A]">
-                              Payment: {order.paymentStatus} · Status: {order.fulfillmentStatus}
+                              {paymentLabel[order.paymentStatus] || order.paymentStatus} ·{' '}
+                              {fulfillmentLabel[order.fulfillmentStatus] || order.fulfillmentStatus}
                             </p>
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-stone-600">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-stone-600 tabular-nums">
                           <div>
-                            <strong>Method:</strong>{' '}
-                            {order.shippingMethod === 'self_pickup'
-                              ? 'Studio Self-Pickup'
-                              : `Art Freight (${order.shippingDetails.destinationCity})`}
+                            <strong>Paid:</strong> {formatPrice(paidIdr)}
+                            {order.paymentStage === 'dp' ? ' (DP Plan)' : ''}
+                          </div>
+                          {remainingIdr > 0 && (
+                            <div className="text-amber-900 font-medium">
+                              <strong>Remaining:</strong> {formatPrice(remainingIdr)}
+                              {order.balanceDueDate ? ` (due ${order.balanceDueDate})` : ''}
+                            </div>
+                          )}
+                          <div>
+                            <strong>Delivery:</strong> {RENTAL_SHIPPING_MODE_LABEL[modeKey]}
+                            {order.courierName ? ` — ${order.courierName}` : ''}
                           </div>
                           <div>
                             <strong>Tracking / Schedule:</strong>{' '}
@@ -243,9 +316,30 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                                 ? `${order.shippingDetails.pickupDate} (${order.shippingDetails.pickupSlot})`
                                 : 'Awaiting crating & dispatch')}
                           </div>
+                          {order.etaText && (
+                            <div className="sm:col-span-2 text-stone-700">
+                              <strong>ETA:</strong> {order.etaText}
+                            </div>
+                          )}
                         </div>
 
-                        <div className="flex flex-wrap gap-3 pt-1">
+                        {needsPayment && settings?.bankTransfer?.accountNumber && (
+                          <div className="text-xs bg-[#FBF9F5] border border-stone-200 px-3 py-2 text-stone-700">
+                            <strong>Bank Transfer:</strong> {settings.bankTransfer.bankName}{' '}
+                            <span className="tabular-nums font-semibold">
+                              {settings.bankTransfer.accountNumber}
+                            </span>{' '}
+                            (a/n {settings.bankTransfer.accountHolder})
+                          </div>
+                        )}
+
+                        {order.trackingNotes && (
+                          <p className="text-xs text-stone-600">
+                            <strong>Delivery Note:</strong> {order.trackingNotes}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
                           {order.paymentStatus === 'pending' && art && (
                             <button
                               type="button"
@@ -255,6 +349,33 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                               Complete Settlement & Shipping
                             </button>
                           )}
+                          {order.proofUrl && (
+                            <a
+                              href={order.proofUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-xs font-medium text-[#1E3A8A] hover:underline"
+                            >
+                              View Uploaded Proof
+                            </a>
+                          )}
+                          {needsPayment && (
+                            <label className="inline-flex items-center gap-1.5 border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-800 cursor-pointer hover:bg-stone-50">
+                              <Upload className="w-3.5 h-3.5" />
+                              {uploadingOrderProofId === order.id
+                                ? 'Uploading...'
+                                : order.proofUrl
+                                  ? 'Replace Transfer Proof'
+                                  : 'Upload Transfer Proof'}
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                className="hidden"
+                                disabled={uploadingOrderProofId === order.id}
+                                onChange={(e) => handleUploadOrderProof(order.id, e)}
+                              />
+                            </label>
+                          )}
                           <button
                             type="button"
                             onClick={() => window.print()}
@@ -263,6 +384,25 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                             <Printer className="w-3.5 h-3.5" /> Print Summary
                           </button>
                         </div>
+
+                        {(order.preShipPhotos?.length || 0) > 0 && (
+                          <div className="pt-2 border-t border-stone-100 space-y-1.5">
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                              Pre-Shipment Condition Photos
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {order.preShipPhotos!.map((url) => (
+                                <a key={url} href={url} target="_blank" rel="noreferrer">
+                                  <img
+                                    src={url}
+                                    alt="Pre-shipment condition"
+                                    className="w-16 h-16 object-cover border border-stone-200 hover:border-[#1E3A8A]"
+                                  />
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}

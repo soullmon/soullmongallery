@@ -33,6 +33,7 @@ interface CatalogViewProps {
   onAddToCart: (artwork: Artwork) => void;
   onSelectArtwork: (artwork: Artwork) => void;
   onJumpToLiveAuctions: () => void;
+  onOpenPolicy?: (tab: 'terms' | 'privacy') => void;
 }
 
 export const CatalogView: React.FC<CatalogViewProps> = ({
@@ -47,6 +48,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   onAddToCart,
   onSelectArtwork,
   onJumpToLiveAuctions,
+  onOpenPolicy,
 }) => {
   const { formatPrice } = useCurrency();
   const [category, setCategory] = useState<string>('ALL');
@@ -321,6 +323,37 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           )}
         </div>
       </section>
+
+      {/* Compact How It Works & Policies Strip Directly Below Hero */}
+      {onOpenPolicy && (
+        <section className="border-b border-stone-200 bg-[#F4F2EC]">
+          <div className="max-w-[1280px] mx-auto px-3 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] sm:text-xs">
+            <p className="text-stone-700">
+              <strong className="uppercase tracking-wider text-stone-900 mr-2">
+                New Here?
+              </strong>
+              See how Direct Buy, Live Auctions, Rentals, DP transfers, shipping &amp; inspection
+              photos work.
+            </p>
+            <div className="flex flex-wrap items-center gap-4 shrink-0">
+              <button
+                type="button"
+                onClick={() => onOpenPolicy('terms')}
+                className="font-semibold uppercase tracking-wider text-[#1E3A8A] hover:underline underline-offset-4"
+              >
+                Terms &amp; How It Works →
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenPolicy('privacy')}
+                className="font-medium text-stone-600 hover:text-stone-900 hover:underline underline-offset-4"
+              >
+                Privacy Policy
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Sticky Product Menu & Filter Bar Right Below Hero */}
       <section className="sticky top-14 sm:top-16 z-20 bg-[#FBF9F5]/95 backdrop-blur border-b border-stone-200">

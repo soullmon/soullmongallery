@@ -209,16 +209,31 @@ export interface Order {
     pickupSlot?: string;
   };
   totalAmount: number;
-  paymentStatus: 'pending' | 'paid' | 'failed' | 'refunded';
+  paymentStatus: 'pending' | 'dp_paid' | 'paid' | 'failed' | 'refunded';
   fulfillmentStatus:
     | 'awaiting_payment'
     | 'crating'
+    | 'packed'
     | 'ready_for_pickup'
     | 'shipped'
     | 'completed';
   trackingNumber?: string;
   paymentMethod: string;
   paymentGatewayRef: string;
+  paymentStage?: RentalPaymentStage;
+  amountPaidIdr?: number;
+  remainingBalanceIdr?: number;
+  balanceDueDate?: string;
+  proofUrl?: string;
+  proofUploadedAt?: string;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  shippingMode?: RentalShippingMode;
+  courierName?: string;
+  trackingNotes?: string;
+  etaText?: string;
+  preShipPhotos?: string[];
+  shippedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
