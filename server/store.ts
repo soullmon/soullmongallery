@@ -1068,7 +1068,7 @@ export async function saveMediaBlob(
   filename: string,
   mimeType: string,
   data: Buffer
-): Promise<void> {
+): Promise<{ ok: boolean; error?: string }> {
   if (sqlDriver.kind === 'mysql') {
     try {
       await sqlDriver.pool.execute(
@@ -1077,8 +1077,11 @@ export async function saveMediaBlob(
          ON DUPLICATE KEY UPDATE mime_type = VALUES(mime_type), data = VALUES(data), updated_at = NOW(3)`,
         [filename, mimeType, data]
       );
+      return { ok: true };
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Database media write failed.';
       console.error('[Store] Failed to persist media blob to MySQL:', err);
+      return { ok: false, error: message };
     }
   } else if (sqlDriver.kind === 'postgres') {
     try {
@@ -1088,10 +1091,21 @@ export async function saveMediaBlob(
          ON CONFLICT (filename) DO UPDATE SET mime_type = EXCLUDED.mime_type, data = EXCLUDED.data, updated_at = NOW()`,
         [filename, mimeType, data]
       );
+      return { ok: true };
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Database media write failed.';
       console.error('[Store] Failed to persist media blob to PostgreSQL:', err);
+      return { ok: false, error: message };
     }
   }
+  return { ok: true };
+}
+
+function toNodeBuffer(value: unknown): Buffer | null {
+  if (!value) return null;
+  if (Buffer.isBuffer(value)) return value;
+  if (value instanceof Uint8Array) return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  return null;
 }
 
 export async function readMediaBlob(
@@ -1104,24 +1118,26 @@ export async function readMediaBlob(
         [filename]
       );
       const list = Array.isArray(rows)
-        ? (rows as Array<{ mime_type?: string; data?: Buffer }>)
+        ? (rows as Array<{ mime_type?: string; data?: unknown }>)
         : [];
       const row = list[0];
-      if (row?.data && Buffer.isBuffer(row.data)) {
-        return { data: row.data, mimeType: row.mime_type || 'application/octet-stream' };
+      const buf = toNodeBuffer(row?.data);
+      if (buf && buf.length > 0) {
+        return { data: buf, mimeType: row?.mime_type || 'application/octet-stream' };
       }
     } catch (err) {
       console.error('[Store] Failed to read media blob from MySQL:', err);
     }
   } else if (sqlDriver.kind === 'postgres') {
     try {
-      const res = await sqlDriver.pool.query<{ mime_type: string; data: Buffer }>(
+      const res = await sqlDriver.pool.query<{ mime_type: string; data: unknown }>(
         'SELECT mime_type, data FROM soullmon_gallery_media WHERE filename = $1 LIMIT 1',
         [filename]
       );
       const row = res.rows[0];
-      if (row?.data && Buffer.isBuffer(row.data)) {
-        return { data: row.data, mimeType: row.mime_type || 'application/octet-stream' };
+      const buf = toNodeBuffer(row?.data);
+      if (buf && buf.length > 0) {
+        return { data: buf, mimeType: row?.mime_type || 'application/octet-stream' };
       }
     } catch (err) {
       console.error('[Store] Failed to read media blob from PostgreSQL:', err);

@@ -149,8 +149,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
   return (
     <div className="space-y-8 pb-16">
+      <div>
       {/* Compact Full-Bleed Background Hero Banner */}
-      <section className="relative overflow-hidden border-b border-stone-200 bg-stone-900">
+      <section className={`relative overflow-hidden bg-stone-900 ${onOpenPolicy ? '' : 'border-b border-stone-200'}`}>
         <div className="absolute inset-0">
           <ArtworkImage
             src={editorial.heroBannerImage || GALLERY_ASSETS.heroStudioAtelier}
@@ -324,12 +325,12 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         </div>
       </section>
 
-      {/* Compact How It Works & Policies Strip Directly Below Hero */}
+      {/* Compact How It Works Strip Flush Below Hero */}
       {onOpenPolicy && (
-        <section className="border-b border-stone-200 bg-[#F4F2EC]">
+        <section className="border-t border-white/10 border-b border-black bg-black">
           <div className="max-w-[1280px] mx-auto px-3 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] sm:text-xs">
-            <p className="text-stone-700">
-              <strong className="uppercase tracking-wider text-stone-900 mr-2">
+            <p className="text-stone-300">
+              <strong className="uppercase tracking-wider text-white mr-2">
                 New Here?
               </strong>
               See how Direct Buy, Live Auctions, Rentals, DP transfers, shipping &amp; inspection
@@ -339,21 +340,15 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenPolicy('terms')}
-                className="font-semibold uppercase tracking-wider text-[#1E3A8A] hover:underline underline-offset-4"
+                className="font-semibold uppercase tracking-wider text-white hover:text-stone-300 hover:underline underline-offset-4"
               >
                 Terms &amp; How It Works →
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenPolicy('privacy')}
-                className="font-medium text-stone-600 hover:text-stone-900 hover:underline underline-offset-4"
-              >
-                Privacy Policy
               </button>
             </div>
           </div>
         </section>
       )}
+      </div>
 
       {/* Sticky Product Menu & Filter Bar Right Below Hero */}
       <section className="sticky top-14 sm:top-16 z-20 bg-[#FBF9F5]/95 backdrop-blur border-b border-stone-200">

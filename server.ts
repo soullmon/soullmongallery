@@ -3185,7 +3185,11 @@ app.post('/api/admin/upload-coa', requireAdmin('catalog'), async (req: Authentic
   fs.mkdirSync(COA_DIR, { recursive: true });
   fs.writeFileSync(targetPath, buffer);
   const normalizedMime = mimeTypeRaw === 'image/jpg' ? 'image/jpeg' : mimeTypeRaw;
-  await saveMediaBlob(fileName, normalizedMime, buffer);
+  const savedBlob = await saveMediaBlob(fileName, normalizedMime, buffer);
+  if (!savedBlob.ok) {
+    res.status(500).json({ error: 'Failed to store certificate document in database storage.' });
+    return;
+  }
 
   const db = loadDb();
   addAuditLog(db, {
@@ -3241,18 +3245,25 @@ app.get('/api/coa-doc/:filename', async (req, res) => {
   res.setHeader('Content-Type', contentType);
   res.setHeader('Content-Disposition', 'inline');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
 
   if (existingPath) {
-    res.sendFile(existingPath);
-    return;
+    try {
+      res.send(fs.readFileSync(existingPath));
+      return;
+    } catch (err) {
+      console.warn('[Media] Failed reading COA file from disk:', filename, err);
+    }
   }
 
   const blob = await readMediaBlob(filename);
   if (blob) {
     try {
-      fs.mkdirSync(COA_DIR, { recursive: true });
-      fs.writeFileSync(primaryPath, blob.data);
+      if (primaryPath.startsWith(COA_DIR + path.sep)) {
+        fs.mkdirSync(COA_DIR, { recursive: true });
+        fs.writeFileSync(primaryPath, blob.data);
+      }
     } catch {
       // Ignore read-only cache dir errors and serve directly from memory
     }
@@ -3276,13 +3287,21 @@ async function validateAndStoreImage(
     | 'order-insp'
 ): Promise<{ imageUrl?: string; fileName?: string; ext?: string; sizeBytes?: number; error?: string }> {
   const payload = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
-  const mimeTypeRaw = sanitizeText(payload.mimeType, 80).toLowerCase();
   const base64Input = typeof payload.base64Data === 'string' ? payload.base64Data.trim() : '';
+  const dataUrlHeaderMatch = /^data:([^;,]+);base64,/i.exec(base64Input);
   const rawBase64 = base64Input.includes(',') ? base64Input.split(',')[1] || '' : base64Input;
 
-  const allowedTypes: Record<string, { ext: string; magic: (buf: Buffer) => boolean }> = {
-    'image/png': {
+  const requestedMime = sanitizeText(payload.mimeType, 80).toLowerCase();
+  const headerMime = (dataUrlHeaderMatch?.[1] || '').trim().toLowerCase();
+  const mimeTypeRaw =
+    requestedMime && requestedMime !== 'application/octet-stream'
+      ? requestedMime
+      : headerMime;
+
+  const imageFormats: Record<'png' | 'webp' | 'jpg', { ext: 'png' | 'webp' | 'jpg'; mime: string; magic: (buf: Buffer) => boolean }> = {
+    png: {
       ext: 'png',
+      mime: 'image/png',
       magic: (buf) =>
         buf.length >= 8 &&
         buf[0] === 0x89 &&
@@ -3290,27 +3309,30 @@ async function validateAndStoreImage(
         buf[2] === 0x4e &&
         buf[3] === 0x47,
     },
-    'image/webp': {
+    webp: {
       ext: 'webp',
+      mime: 'image/webp',
       magic: (buf) =>
         buf.length >= 12 &&
         buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
         buf.subarray(8, 12).toString('ascii') === 'WEBP',
     },
-    'image/jpeg': {
+    jpg: {
       ext: 'jpg',
-      magic: (buf) => buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff,
-    },
-    'image/jpg': {
-      ext: 'jpg',
+      mime: 'image/jpeg',
       magic: (buf) => buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff,
     },
   };
 
-  const rule = allowedTypes[mimeTypeRaw];
-  if (!rule) {
-    return { error: 'Image must be PNG, WEBP, or JPG.' };
-  }
+  const mimeToFormat: Record<string, 'png' | 'webp' | 'jpg'> = {
+    'image/png': 'png',
+    'image/x-png': 'png',
+    'image/webp': 'webp',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/pjpeg': 'jpg',
+  };
+
   if (!rawBase64) {
     return { error: 'Uploaded image file is empty.' };
   }
@@ -3319,32 +3341,46 @@ async function validateAndStoreImage(
   if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
     return { error: 'Image file size limit is 10 MB.' };
   }
-  if (!rule.magic(buffer)) {
+
+  const sniffedKey = (Object.keys(imageFormats) as Array<'png' | 'webp' | 'jpg'>).find((k) =>
+    imageFormats[k].magic(buffer)
+  );
+  if (!sniffedKey) {
+    return { error: 'Image must be a valid PNG, WEBP, or JPG file.' };
+  }
+
+  const declaredKey = mimeTypeRaw ? mimeToFormat[mimeTypeRaw] : undefined;
+  if (mimeTypeRaw && mimeTypeRaw !== 'application/octet-stream' && !declaredKey) {
+    return { error: 'Image must be PNG, WEBP, or JPG.' };
+  }
+  if (declaredKey && declaredKey !== sniffedKey) {
     return { error: 'File contents do not match the selected image format.' };
   }
 
-  const fileName = `${prefix}-${crypto.randomBytes(12).toString('hex')}.${rule.ext}`;
+  const format = imageFormats[sniffedKey];
+  const fileName = `${prefix}-${crypto.randomBytes(12).toString('hex')}.${format.ext}`;
   const targetPath = path.resolve(MEDIA_DIR, fileName);
   if (!targetPath.startsWith(MEDIA_DIR + path.sep)) {
     return { error: 'Invalid file name.' };
   }
 
-  const contentTypeMap: Record<string, string> = {
-    png: 'image/png',
-    jpg: 'image/jpeg',
-    jpeg: 'image/jpeg',
-    webp: 'image/webp',
-  };
-  const normalizedMime = contentTypeMap[rule.ext] || 'application/octet-stream';
+  try {
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    fs.writeFileSync(targetPath, buffer);
+  } catch (err) {
+    console.error('[Media] Failed writing uploaded image to disk:', fileName, err);
+    return { error: 'Failed to save uploaded image on server storage.' };
+  }
 
-  fs.mkdirSync(MEDIA_DIR, { recursive: true });
-  fs.writeFileSync(targetPath, buffer);
-  await saveMediaBlob(fileName, normalizedMime, buffer);
+  const savedBlob = await saveMediaBlob(fileName, format.mime, buffer);
+  if (!savedBlob.ok) {
+    return { error: 'Failed to persist uploaded image in database storage.' };
+  }
 
   return {
     imageUrl: `/api/media/${fileName}`,
     fileName,
-    ext: rule.ext,
+    ext: format.ext,
     sizeBytes: buffer.length,
   };
 }
@@ -3412,13 +3448,18 @@ app.post('/api/my/upload-avatar', requireAuth, async (req: AuthenticatedRequest,
 
 app.get('/api/media/:filename', async (req, res) => {
   const filename = String(req.params.filename || '');
-  const match = /^(preview|artwork|editorial|avatar)-[a-f0-9]+\.(png|jpe?g|webp)$/i.exec(filename);
+  const match =
+    /^(preview|artwork|editorial|avatar|rental-proof|rental-insp|order-proof|order-insp)-[a-f0-9]+\.(png|jpe?g|webp)$/i.exec(
+      filename
+    );
   if (!match) {
     res.setHeader('Cache-Control', 'no-store');
     res.status(404).send('Image not found.');
     return;
   }
 
+  const prefix = match[1].toLowerCase();
+  const isPrivateProof = prefix === 'rental-proof' || prefix === 'order-proof';
   const ext = match[2].toLowerCase();
   const mimeMap: Record<string, string> = {
     png: 'image/png',
@@ -3427,6 +3468,9 @@ app.get('/api/media/:filename', async (req, res) => {
     webp: 'image/webp',
   };
   const contentType = mimeMap[ext] || 'application/octet-stream';
+  const cacheControl = isPrivateProof
+    ? 'private, no-store, max-age=0'
+    : 'public, max-age=86400, must-revalidate';
 
   const primaryPath = path.resolve(MEDIA_DIR, filename);
   const legacyPath = path.resolve(LEGACY_MEDIA_DIR, filename);
@@ -3438,28 +3482,38 @@ app.get('/api/media/:filename', async (req, res) => {
         : null;
 
   if (existingPath) {
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'public, max-age=86400, must-revalidate');
-    res.sendFile(existingPath);
-    return;
+    try {
+      const data = fs.readFileSync(existingPath);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('Cache-Control', cacheControl);
+      res.send(data);
+      return;
+    } catch (err) {
+      console.warn('[Media] Failed reading image file from disk:', filename, err);
+    }
   }
 
   const blob = await readMediaBlob(filename);
   if (blob) {
     try {
-      fs.mkdirSync(MEDIA_DIR, { recursive: true });
-      fs.writeFileSync(primaryPath, blob.data);
+      if (primaryPath.startsWith(MEDIA_DIR + path.sep)) {
+        fs.mkdirSync(MEDIA_DIR, { recursive: true });
+        fs.writeFileSync(primaryPath, blob.data);
+      }
     } catch {
       // Ignore read-only cache dir errors and serve directly from memory
     }
     res.setHeader('Content-Type', contentType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'public, max-age=86400, must-revalidate');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', cacheControl);
     res.send(blob.data);
     return;
   }
 
+  console.warn('[Media] Requested image not found on disk or SQL storage:', filename);
   res.setHeader('Cache-Control', 'no-store');
   res.status(404).send('Image not found.');
 });
