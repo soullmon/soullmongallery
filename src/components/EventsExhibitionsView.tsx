@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Calendar, ExternalLink, Mail, MapPin, Sparkles } from 'lucide-react';
+import { Calendar, ExternalLink, Mail, MapPin } from 'lucide-react';
 import type {
   Artwork,
   EditorialContent,
@@ -333,8 +333,7 @@ export const EventsExhibitionsView: React.FC<EventsExhibitionsViewProps> = ({
       {featuredArtworks.length > 0 && (
         <section className="space-y-5">
           <div className="flex items-center justify-between gap-4">
-            <h2 className="font-serif-display text-xl text-stone-900 tracking-wide inline-flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-stone-500" />
+            <h2 className="font-serif-display text-xl text-stone-900 tracking-wide">
               Featured Highlights
             </h2>
             <button
