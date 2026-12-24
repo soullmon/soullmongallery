@@ -884,6 +884,7 @@ export const App: React.FC = () => {
                 }
                 onRentalUpdated={() => {
                   fetchBuyerOverview();
+                  fetchBootstrap();
                 }}
               />
             )}
@@ -906,7 +907,10 @@ export const App: React.FC = () => {
                 }}
                 onOpenOrders={() => navigate('portal')}
                 onOpenAuctions={() => navigate('auctions')}
-                onProfileUpdated={(updatedUser) => setBuyerUser(updatedUser)}
+                onProfileUpdated={(updatedUser) => {
+                  setBuyerUser(updatedUser);
+                  fetchBootstrap();
+                }}
                 onMarkNotificationsRead={async () => {
                   await api.markNotificationsRead();
                   fetchBuyerOverview();

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, MapPin, Search, UserCheck } from 'lucide-react';
+import { Award, MapPin, MessageSquareQuote, Search, UserCheck } from 'lucide-react';
 import type { Artwork, PublicCollectorEntry } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
 
@@ -35,7 +35,7 @@ export const CollectorsView: React.FC<CollectorsViewProps> = ({
     return collectors.filter((entry) => {
       if (filterType !== 'all' && entry.acquisitionType !== filterType) return false;
       if (q) {
-        const hay = `${entry.collectorName} ${entry.city || ''} ${entry.artworkTitle} ${entry.accessionNumber} ${entry.certificateNo} ${entry.acquiredYear}`.toLowerCase();
+        const hay = `${entry.collectorName} ${entry.collectorComment || ''} ${entry.city || ''} ${entry.artworkTitle} ${entry.accessionNumber} ${entry.certificateNo} ${entry.acquiredYear}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -154,18 +154,36 @@ export const CollectorsView: React.FC<CollectorsViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 sm:gap-2">
-                      <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#1E3A8A] shrink-0" />
-                      <h2 className="font-serif-display uppercase text-sm sm:text-xl font-semibold text-stone-900 group-hover:text-[#1E3A8A] transition-colors truncate">
-                        {entry.collectorName}
-                      </h2>
+                    <div className="flex items-center gap-2 sm:gap-2.5">
+                      {entry.collectorAvatarUrl ? (
+                        <img
+                          src={entry.collectorAvatarUrl}
+                          alt={entry.collectorName}
+                          className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover border border-stone-200 shrink-0"
+                        />
+                      ) : (
+                        <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#EFECE5] border border-stone-200 flex items-center justify-center shrink-0">
+                          <UserCheck className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <h2 className="font-serif-display uppercase text-sm sm:text-xl font-semibold text-stone-900 group-hover:text-[#1E3A8A] transition-colors truncate">
+                          {entry.collectorName}
+                        </h2>
+                        {entry.city && (
+                          <p className="text-[11px] sm:text-xs text-stone-500 flex items-center gap-1 truncate">
+                            <MapPin className="w-3 h-3 text-stone-400 shrink-0" />
+                            {entry.city}
+                          </p>
+                        )}
+                      </div>
                     </div>
 
-                    {entry.city && (
-                      <p className="text-[11px] sm:text-xs text-stone-500 flex items-center gap-1 truncate">
-                        <MapPin className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-stone-400 shrink-0" />
-                        {entry.city}
-                      </p>
+                    {entry.collectorComment && (
+                      <blockquote className="border-l-2 border-[#1E3A8A]/40 pl-2.5 py-0.5 text-xs text-stone-700 italic leading-relaxed flex items-start gap-1.5">
+                        <MessageSquareQuote className="w-3.5 h-3.5 text-[#1E3A8A]/60 shrink-0 mt-0.5" />
+                        <span className="line-clamp-3">“{entry.collectorComment}”</span>
+                      </blockquote>
                     )}
                   </div>
 

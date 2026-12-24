@@ -16,6 +16,39 @@ import type {
 export const PAYMENT_EXPIRY_HOURS = 24;
 export const PAYMENT_EXPIRY_MS = PAYMENT_EXPIRY_HOURS * 60 * 60 * 1000;
 
+export function getArtworkStock(artwork: Artwork): number {
+  if (typeof artwork.stockQuantity === 'number' && Number.isFinite(artwork.stockQuantity)) {
+    return Math.max(0, Math.floor(artwork.stockQuantity));
+  }
+  return artwork.status === 'sold' ? 0 : 1;
+}
+
+export function reserveOneArtworkUnit(artwork: Artwork, nowIso: string): boolean {
+  const current = getArtworkStock(artwork);
+  if (current <= 0) {
+    artwork.stockQuantity = 0;
+    artwork.status = 'sold';
+    artwork.updatedAt = nowIso;
+    return false;
+  }
+  const next = current - 1;
+  artwork.stockQuantity = next;
+  if (next === 0) {
+    artwork.status = 'sold';
+  }
+  artwork.updatedAt = nowIso;
+  return true;
+}
+
+export function releaseOneArtworkUnit(artwork: Artwork, nowIso: string): void {
+  const current = getArtworkStock(artwork);
+  artwork.stockQuantity = current + 1;
+  if (artwork.status === 'sold') {
+    artwork.status = 'available';
+  }
+  artwork.updatedAt = nowIso;
+}
+
 const RENTAL_UNPAID_EXPIRABLE_STATUSES = new Set<RentalStatus>([
   'pending_payment',
   'awaiting_payment',
@@ -461,6 +494,7 @@ export function settleAuctionAtomic(
         paymentMethod: 'va_bca',
         paymentGatewayRef: `PAY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
         paymentExpiresAt: new Date(Date.now() + PAYMENT_EXPIRY_MS).toISOString(),
+        stockReserved: true,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -468,8 +502,7 @@ export function settleAuctionAtomic(
       db.orders.unshift(order);
       auction.winnerOrderId = order.id;
       auction.status = 'settled';
-      artwork.status = 'sold';
-      artwork.updatedAt = new Date().toISOString();
+      reserveOneArtworkUnit(artwork, new Date().toISOString());
 
       createNotification(
         db,
@@ -651,6 +684,7 @@ export function buyItNowAtomic(params: {
       paymentMethod: paymentMethod || 'va_bca',
       paymentGatewayRef: `PAY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
       paymentExpiresAt: new Date(Date.now() + PAYMENT_EXPIRY_MS).toISOString(),
+      stockReserved: true,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -663,8 +697,7 @@ export function buyItNowAtomic(params: {
     auction.highestBidderAlias = buyer.name;
     auction.winnerOrderId = order.id;
 
-    artwork.status = 'sold';
-    artwork.updatedAt = new Date().toISOString();
+    reserveOneArtworkUnit(artwork, new Date().toISOString());
 
     createNotification(
       db,
@@ -731,10 +764,15 @@ export function expireUnpaidOrdersAndRentals(
           other.paymentStatus === 'pending')
     );
     let releasedArtwork = false;
-    if (artwork && artwork.status === 'sold' && !hasOtherActiveOrder) {
-      artwork.status = 'available';
-      artwork.updatedAt = nowIso;
-      releasedArtwork = true;
+    if (artwork) {
+      if (order.stockReserved === true) {
+        releaseOneArtworkUnit(artwork, nowIso);
+        order.stockReserved = false;
+        releasedArtwork = true;
+      } else if (artwork.status === 'sold' && !hasOtherActiveOrder) {
+        releaseOneArtworkUnit(artwork, nowIso);
+        releasedArtwork = true;
+      }
     }
 
     createNotification(

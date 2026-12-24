@@ -89,6 +89,7 @@ export interface Artwork {
   priceIdr: number;
   saleMode: SaleMode;
   status: ArtworkStatus;
+  stockQuantity?: number;
   images: string[];
   story: string;
   provenance: ProvenanceEntry[];
@@ -236,6 +237,9 @@ export interface Order {
   shippedAt?: string;
   paymentExpiresAt?: string;
   autoExpired?: boolean;
+  stockReserved?: boolean;
+  buyerComment?: string;
+  buyerCommentAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -468,6 +472,9 @@ export interface AuthSessionUser {
 export interface PublicCollectorEntry {
   id: string;
   collectorName: string;
+  collectorAvatarUrl?: string;
+  collectorComment?: string;
+  collectorCommentAt?: string;
   city?: string;
   artworkId: string;
   artworkTitle: string;

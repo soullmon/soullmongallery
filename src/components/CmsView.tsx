@@ -105,6 +105,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
     priceIdr: 20000000,
     saleMode: 'both' as 'direct' | 'auction' | 'both' | 'rent',
     status: 'available' as ArtworkStatus,
+    stockQuantity: 1,
     images: [] as string[],
     story: '',
     provenance: [
@@ -352,6 +353,12 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
       priceIdr: art.priceIdr,
       saleMode: art.saleMode,
       status: art.status,
+      stockQuantity:
+        typeof art.stockQuantity === 'number'
+          ? art.stockQuantity
+          : art.status === 'sold'
+            ? 0
+            : 1,
       images: art.images.length > 0 ? [...art.images] : [],
       story: art.story,
       provenance: Array.isArray(art.provenance)
@@ -542,6 +549,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
         priceIdr: artForm.priceIdr,
         saleMode: artForm.saleMode,
         status: artForm.status,
+        stockQuantity: Math.max(0, Math.floor(Number(artForm.stockQuantity) || 0)),
         images: finalImages,
         story: artForm.story,
         provenance: artForm.provenance.filter(
@@ -1659,6 +1667,34 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               <option value="sold">Sold</option>
                               <option value="archived">Archived</option>
                             </select>
+                          </div>
+                          <div>
+                            <label className="block text-stone-600 mb-1">
+                              Stock (pcs)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              step={1}
+                              value={artForm.stockQuantity}
+                              onChange={(e) => {
+                                const nextStock = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                                setArtForm({
+                                  ...artForm,
+                                  stockQuantity: nextStock,
+                                  status:
+                                    nextStock === 0 && artForm.status === 'available'
+                                      ? 'sold'
+                                      : nextStock > 0 && artForm.status === 'sold'
+                                        ? 'available'
+                                        : artForm.status,
+                                });
+                              }}
+                              className="w-full border border-stone-300 bg-white px-3 py-2 tabular-nums"
+                            />
+                            <p className="text-[10px] text-stone-500 mt-0.5">
+                              Use 1 for unique works, or &gt;1 for multi-pcs products. Hits 0 → Sold.
+                            </p>
                           </div>
                           <div>
                             <label className="block text-stone-600 mb-1">Width × Height × Depth (cm)</label>

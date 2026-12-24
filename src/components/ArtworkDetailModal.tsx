@@ -1452,9 +1452,14 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
           {artwork.status === 'available' &&
             (artwork.saleMode === 'direct' || artwork.saleMode === 'both') && (
               <div className="border-t border-stone-200 pt-4 space-y-2.5">
-                <div className="flex items-baseline justify-between">
+                <div className="flex items-baseline justify-between gap-2">
                   <span className="text-[11px] uppercase tracking-widest text-stone-500">
                     Direct Purchase Price
+                    {(artwork.stockQuantity ?? 1) > 1 && (
+                      <span className="ml-2 font-semibold text-[#1E3A8A] normal-case tracking-normal tabular-nums">
+                        · {artwork.stockQuantity} pcs available
+                      </span>
+                    )}
                   </span>
                   <span className="font-sans tabular-nums text-xl font-semibold text-stone-900">
                     {formatPrice(artwork.priceIdr)}

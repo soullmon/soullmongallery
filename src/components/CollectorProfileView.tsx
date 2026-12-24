@@ -39,6 +39,7 @@ export const CollectorProfileView: React.FC<CollectorProfileViewProps> = ({
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [photoSaved, setPhotoSaved] = useState(false);
   const [draft, setDraft] = useState({
     name: user?.name || '',
     alias: user?.alias || '',
@@ -93,6 +94,7 @@ export const CollectorProfileView: React.FC<CollectorProfileViewProps> = ({
 
   const handleAvatarUpload = async (file: File) => {
     setError('');
+    setPhotoSaved(false);
     setUploading(true);
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -110,6 +112,12 @@ export const CollectorProfileView: React.FC<CollectorProfileViewProps> = ({
         base64Data: dataUrl,
       });
       setDraft((prev) => ({ ...prev, profileImageUrl: result.imageUrl }));
+      if (result.user) {
+        onProfileUpdated(result.user);
+      } else {
+        onProfileUpdated({ ...user, profileImageUrl: result.imageUrl });
+      }
+      setPhotoSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to upload profile photo.');
     } finally {
@@ -137,17 +145,33 @@ export const CollectorProfileView: React.FC<CollectorProfileViewProps> = ({
       <div className="bg-white border border-stone-200 p-5 sm:p-7">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
           <div className="flex items-center gap-4 min-w-0">
-            {user.profileImageUrl ? (
-              <img
-                src={user.profileImageUrl}
-                alt={user.name}
-                className="w-16 h-16 shrink-0 rounded-full object-cover border border-stone-200"
+            <label className="relative shrink-0 cursor-pointer group" title="Change profile photo">
+              {user.profileImageUrl ? (
+                <img
+                  src={user.profileImageUrl}
+                  alt={user.name}
+                  className="w-16 h-16 rounded-full object-cover border border-stone-200"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-full bg-[#1E3A8A] text-white flex items-center justify-center text-2xl font-serif-display">
+                  {initial}
+                </div>
+              )}
+              <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-stone-900 text-white border border-white flex items-center justify-center group-hover:bg-[#1E3A8A] transition-colors">
+                <Camera className="w-3 h-3" />
+              </span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                disabled={uploading}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void handleAvatarUpload(file);
+                  event.target.value = '';
+                }}
               />
-            ) : (
-              <div className="w-16 h-16 shrink-0 rounded-full bg-[#1E3A8A] text-white flex items-center justify-center text-2xl font-serif-display">
-                {initial}
-              </div>
-            )}
+            </label>
             <div className="min-w-0">
               <p className="text-[10px] uppercase tracking-widest text-stone-500">Collector Profile</p>
               <h1 className="font-serif-display text-2xl sm:text-3xl font-semibold text-stone-900 truncate">
@@ -231,6 +255,11 @@ export const CollectorProfileView: React.FC<CollectorProfileViewProps> = ({
           </div>
 
           {error && <div className="border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
+          {photoSaved && !error && (
+            <div className="border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+              Profile photo uploaded and saved to your account.
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>

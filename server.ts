@@ -39,7 +39,9 @@ import {
   buyItNowAtomic,
   calculateShippingQuote,
   createNotification,
+  getArtworkStock,
   placeBidAtomic,
+  reserveOneArtworkUnit,
   settleAuctionAtomic,
   startAuctionScheduler,
 } from './server/auctionEngine';
@@ -209,9 +211,13 @@ app.get('/api/bootstrap', (req, res) => {
   for (const order of db.orders) {
     if (order.paymentStatus !== 'paid') continue;
     const art = db.artworks.find((a) => a.id === order.artworkId);
+    const buyerAccount = db.accounts.find((a) => a.id === order.buyerId);
     collectors.push({
       id: `col-ord-${order.id}`,
       collectorName: order.buyerName,
+      collectorAvatarUrl: buyerAccount?.profileImageUrl || undefined,
+      collectorComment: order.buyerComment || undefined,
+      collectorCommentAt: order.buyerCommentAt || undefined,
       city:
         order.shippingMethod === 'self_pickup'
           ? 'North Jakarta (Self-Pickup)'
@@ -1058,7 +1064,10 @@ app.post(
         const db = loadDb();
         const artwork = db.artworks.find((a) => a.id === artworkId);
         if (!artwork) throw new Error('Artwork not found.');
-        if (artwork.status !== 'available' && artwork.status !== 'in_auction') {
+        if (
+          (artwork.status !== 'available' && artwork.status !== 'in_auction') ||
+          getArtworkStock(artwork) <= 0
+        ) {
           throw new Error('This artwork is no longer available for direct acquisition.');
         }
         if (artwork.saleMode === 'auction') {
@@ -1115,13 +1124,13 @@ app.post(
           paymentMethod: sanitizeText(req.body?.paymentMethod, 40) || 'va_bca',
           paymentGatewayRef: `PAY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
           paymentExpiresAt: new Date(Date.now() + PAYMENT_EXPIRY_MS).toISOString(),
+          stockReserved: true,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         };
 
         db.orders.unshift(newOrder);
-        artwork.status = 'sold';
-        artwork.updatedAt = new Date().toISOString();
+        reserveOneArtworkUnit(artwork, new Date().toISOString());
 
         createNotification(
           db,
@@ -1181,7 +1190,7 @@ app.post(
         for (const id of artworkIds) {
           const art = db.artworks.find((a) => a.id === id);
           if (!art) throw new Error('One or more artworks in your cart were not found.');
-          if (art.status !== 'available') {
+          if (art.status !== 'available' || getArtworkStock(art) <= 0) {
             throw new Error(`"${art.title}" is no longer available for purchase.`);
           }
           if (art.saleMode === 'auction') {
@@ -1292,16 +1301,14 @@ app.post(
               initialPaymentStatus === 'pending'
                 ? new Date(Date.now() + PAYMENT_EXPIRY_MS).toISOString()
                 : undefined,
+            stockReserved: true,
             createdAt: nowIso,
             updatedAt: nowIso,
           };
 
           db.orders.unshift(newOrder);
           createdOrders.push(newOrder);
-          if (initialPaymentStatus === 'paid') {
-            artwork.status = 'sold';
-            artwork.updatedAt = nowIso;
-          }
+          reserveOneArtworkUnit(artwork, nowIso);
         }
 
         const grandTotal = createdOrders.reduce((sum, o) => sum + o.totalAmount, 0);
@@ -1618,9 +1625,9 @@ async function settleGatewayPaidOrders(
     order.updatedAt = nowIso;
 
     const art = db.artworks.find((a) => a.id === order.artworkId);
-    if (art && art.status !== 'sold') {
-      art.status = 'sold';
-      art.updatedAt = nowIso;
+    if (art && !order.stockReserved) {
+      reserveOneArtworkUnit(art, nowIso);
+      order.stockReserved = true;
     }
 
     createNotification(
@@ -2586,7 +2593,16 @@ app.post('/api/admin/artworks', requireAdmin('catalog'), async (req: Authenticat
       body.saleMode === 'auction' || body.saleMode === 'both' || body.saleMode === 'rent'
         ? body.saleMode
         : 'direct',
-    status: (body.status as ArtworkStatus) || 'available',
+    status:
+      body.stockQuantity !== undefined && Math.max(0, Math.floor(Number(body.stockQuantity))) === 0
+        ? 'sold'
+        : (body.status as ArtworkStatus) || 'available',
+    stockQuantity:
+      body.stockQuantity !== undefined && Number.isFinite(Number(body.stockQuantity))
+        ? Math.max(0, Math.floor(Number(body.stockQuantity)))
+        : body.status === 'sold'
+          ? 0
+          : 1,
     images,
     story: sanitizeText(body.story, 2000) || '',
     provenance: Array.isArray(body.provenance)
@@ -2671,6 +2687,19 @@ app.put('/api/admin/artworks/:id', requireAdmin('catalog'), async (req: Authenti
   if (body.priceIdr !== undefined) artwork.priceIdr = Math.max(0, Number(body.priceIdr) || 0);
   if (body.saleMode) artwork.saleMode = body.saleMode;
   if (body.status) artwork.status = body.status;
+  if (body.stockQuantity !== undefined && Number.isFinite(Number(body.stockQuantity))) {
+    const nextStock = Math.max(0, Math.floor(Number(body.stockQuantity)));
+    artwork.stockQuantity = nextStock;
+    if (nextStock === 0 && (!body.status || body.status === 'available')) {
+      artwork.status = 'sold';
+    } else if (nextStock > 0 && artwork.status === 'sold' && body.status !== 'sold') {
+      artwork.status = 'available';
+    }
+  } else if (body.status === 'available' && getArtworkStock(artwork) === 0) {
+    artwork.stockQuantity = 1;
+  } else if (body.status === 'sold') {
+    artwork.stockQuantity = 0;
+  }
   if (body.story !== undefined) artwork.story = sanitizeText(body.story, 2000);
   if (Array.isArray(body.provenance)) {
     artwork.provenance = sanitizeProvenanceList(body.provenance);
@@ -3450,7 +3479,34 @@ app.post(
 );
 
 app.post('/api/my/upload-avatar', requireAuth, async (req: AuthenticatedRequest, res) => {
-  await handleValidatedMediaUpload(req, res, 'avatar');
+  const result = await validateAndStoreImage(req.body, 'avatar');
+  if (result.error || !result.imageUrl || !result.fileName || !result.ext) {
+    res.status(400).json({ error: result.error || 'Failed to upload profile photo.' });
+    return;
+  }
+
+  const db = loadDb();
+  const account = db.accounts.find((a) => a.id === req.user!.id);
+  if (account) {
+    account.profileImageUrl = result.imageUrl;
+  }
+
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: req.user!.role === 'owner' ? 'owner' : req.user!.role === 'buyer' ? 'buyer' : 'staff',
+    action: 'UPLOAD_COLLECTOR_AVATAR',
+    targetType: 'account',
+    targetId: req.user!.id,
+    details: `Uploaded and saved profile photo (${result.fileName}, ${result.ext.toUpperCase()}).`,
+  });
+  await saveDb();
+  broadcastSse('artwork:updated', { collectorId: req.user!.id });
+
+  res.json({
+    imageUrl: result.imageUrl,
+    user: account && account.role === 'buyer' ? toBuyerSessionUser(account) : undefined,
+  });
 });
 
 app.get('/api/media/:filename', async (req, res) => {
@@ -3790,6 +3846,49 @@ app.post(
   }
 );
 
+app.put(
+  '/api/orders/:id/comment',
+  requireAuth,
+  rateLimit({ windowMs: 60000, max: 20, keyPrefix: 'order_comment' }),
+  async (req: AuthenticatedRequest, res) => {
+    const db = loadDb();
+    const order = db.orders.find((o) => o.id === req.params.id);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    if (order.buyerId !== req.user!.id) {
+      res.status(403).json({ error: 'You can only comment on your own purchased orders.' });
+      return;
+    }
+    if (order.paymentStatus !== 'paid') {
+      res.status(400).json({ error: 'Comments are available once your order payment is confirmed.' });
+      return;
+    }
+
+    const cleanComment = sanitizeText(req.body?.comment, 400);
+    const nowIso = new Date().toISOString();
+    order.buyerComment = cleanComment || undefined;
+    order.buyerCommentAt = cleanComment ? nowIso : undefined;
+    order.updatedAt = nowIso;
+
+    addAuditLog(db, {
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorRole: 'buyer',
+      action: 'UPDATE_ORDER_COMMENT',
+      targetType: 'order',
+      targetId: order.id,
+      details: cleanComment
+        ? `Posted collector comment on ${order.orderCode}.`
+        : `Cleared collector comment on ${order.orderCode}.`,
+    });
+    await saveDb();
+    broadcastSse('artwork:updated', { orderId: order.id });
+    res.json({ order });
+  }
+);
+
 app.post(
   '/api/admin/orders/:id/photos',
   requireAdmin('orders'),
@@ -3925,11 +4024,11 @@ app.patch('/api/admin/orders/:id', requireAdmin('orders'), async (req: Authentic
   }
   order.updatedAt = nowIso;
 
-  if (order.paymentStatus === 'paid') {
+  if (order.paymentStatus === 'paid' && !order.stockReserved) {
     const art = db.artworks.find((a) => a.id === order.artworkId);
-    if (art && art.status !== 'sold') {
-      art.status = 'sold';
-      art.updatedAt = order.updatedAt;
+    if (art) {
+      reserveOneArtworkUnit(art, order.updatedAt);
+      order.stockReserved = true;
     }
   }
 

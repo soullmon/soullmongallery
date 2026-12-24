@@ -249,7 +249,7 @@ export const api = {
     mimeType: string;
     base64Data: string;
   }) =>
-    apiRequest<{ imageUrl: string }>('/api/my/upload-avatar', {
+    apiRequest<{ imageUrl: string; user?: AuthSessionUser }>('/api/my/upload-avatar', {
       method: 'POST',
       body: JSON.stringify(payload),
       tokenMode: 'buyer',
@@ -389,6 +389,13 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
+
+  saveOrderComment: (orderId: string, comment: string) =>
+    apiRequest<{ order: Order }>(`/api/orders/${encodeURIComponent(orderId)}/comment`, {
+      method: 'PUT',
+      body: JSON.stringify({ comment }),
+      tokenMode: 'buyer',
+    }),
 
   getOrderStatus: (orderId: string) =>
     apiRequest<{ order: Order }>(`/api/orders/${encodeURIComponent(orderId)}/status`),

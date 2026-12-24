@@ -517,8 +517,15 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                       <ArtworkImage
                         src={art.images[0]}
                         alt={art.title}
-                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                        className={`w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03] ${
+                          art.status === 'sold' ? 'grayscale-[25%] opacity-85' : ''
+                        }`}
                       />
+                      {art.status === 'sold' && (
+                        <span className="absolute top-2 left-2 bg-black/80 text-white px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-widest">
+                          Sold
+                        </span>
+                      )}
                     </div>
 
                     <div className="p-2.5 sm:p-3.5 space-y-1">
@@ -563,7 +570,10 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                                 : 'text-stone-500'
                             }`}
                           >
-                            {ARTWORK_STATUS_LABEL[art.status] || art.status} · {art.year}
+                            {ARTWORK_STATUS_LABEL[art.status] || art.status}
+                            {art.status === 'available' && (art.stockQuantity ?? 1) > 1
+                              ? ` · ${art.stockQuantity} pcs left`
+                              : ` · ${art.year}`}
                           </span>
                         )}
                       </div>

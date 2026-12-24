@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, Award, PackageCheck, ShieldCheck, Printer, CheckCircle2, CalendarDays, Upload } from 'lucide-react';
+import { Bell, Award, MessageSquare, PackageCheck, ShieldCheck, Printer, CheckCircle2, CalendarDays, Upload } from 'lucide-react';
 import { api } from '../api';
 import {
   formatDateTime,
@@ -57,6 +57,29 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
   const [proofError, setProofError] = useState('');
   const [uploadingOrderProofId, setUploadingOrderProofId] = useState<string | null>(null);
   const [orderProofError, setOrderProofError] = useState('');
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [savingCommentId, setSavingCommentId] = useState<string | null>(null);
+  const [commentFeedback, setCommentFeedback] = useState<Record<string, string>>({});
+
+  const handleSaveComment = async (orderId: string) => {
+    setOrderProofError('');
+    setSavingCommentId(orderId);
+    try {
+      const text = (commentDrafts[orderId] ?? '').trim();
+      await api.saveOrderComment(orderId, text);
+      setEditingCommentId(null);
+      setCommentFeedback((prev) => ({
+        ...prev,
+        [orderId]: text ? 'Published to the Collectors page.' : 'Comment removed.',
+      }));
+      onRentalUpdated?.();
+    } catch (err) {
+      setOrderProofError(err instanceof Error ? err.message : 'Failed to save comment.');
+    } finally {
+      setSavingCommentId(null);
+    }
+  };
 
   const handleUploadOrderProof = async (
     orderId: string,
@@ -417,6 +440,83 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                                 </a>
                               ))}
                             </div>
+                          </div>
+                        )}
+
+                        {order.paymentStatus === 'paid' && (
+                          <div className="pt-3 border-t border-stone-100 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-600 flex items-center gap-1.5">
+                                <MessageSquare className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                                Your Collector Comment
+                              </p>
+                              {editingCommentId !== order.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCommentDrafts((prev) => ({
+                                      ...prev,
+                                      [order.id]: order.buyerComment || '',
+                                    }));
+                                    setEditingCommentId(order.id);
+                                  }}
+                                  className="text-[11px] font-medium text-[#1E3A8A] hover:underline"
+                                >
+                                  {order.buyerComment ? 'Edit Comment' : 'Write a Comment'}
+                                </button>
+                              )}
+                            </div>
+
+                            {editingCommentId === order.id ? (
+                              <div className="space-y-2">
+                                <textarea
+                                  rows={2}
+                                  maxLength={400}
+                                  value={commentDrafts[order.id] ?? ''}
+                                  onChange={(e) =>
+                                    setCommentDrafts((prev) => ({
+                                      ...prev,
+                                      [order.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="Share your impression of this artwork — it will appear on the Collectors page..."
+                                  className="w-full border border-stone-300 bg-white px-3 py-2 text-xs focus:outline-none focus:border-[#1E3A8A]"
+                                />
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={savingCommentId === order.id}
+                                    onClick={() => handleSaveComment(order.id)}
+                                    className="bg-[#1C1917] text-white px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] disabled:opacity-50"
+                                  >
+                                    {savingCommentId === order.id
+                                      ? 'Saving...'
+                                      : 'Save to Collectors'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCommentId(null)}
+                                    className="border border-stone-300 px-3 py-1.5 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : order.buyerComment ? (
+                              <p className="text-xs italic text-stone-700 bg-[#FBF9F5] border-l-2 border-[#1E3A8A]/40 px-3 py-2">
+                                “{order.buyerComment}”
+                              </p>
+                            ) : (
+                              <p className="text-[11px] text-stone-500">
+                                Share a short note about this piece to display on the public Collectors page.
+                              </p>
+                            )}
+
+                            {commentFeedback[order.id] && (
+                              <p className="text-[11px] text-emerald-800">
+                                {commentFeedback[order.id]}
+                              </p>
+                            )}
                           </div>
                         )}
                       </div>
