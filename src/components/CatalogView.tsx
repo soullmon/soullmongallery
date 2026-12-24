@@ -333,8 +333,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <strong className="uppercase tracking-wider text-white mr-2">
                 New Here?
               </strong>
-              See how Direct Buy, Live Auctions, Rentals, DP transfers, shipping &amp; inspection
-              photos work.
+              See how direct buy, auctions, rentals, transfer, shipping &amp; inspection work.
             </p>
             <div className="flex flex-wrap items-center gap-4 shrink-0">
               <button
