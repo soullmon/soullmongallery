@@ -42,14 +42,6 @@ interface OrderRowDraft {
 function buildOrderMessage(order: Order, draft: OrderRowDraft): string {
   const paid = Math.max(0, Math.round(draft.amountPaidIdr || 0));
   const remaining = Math.max(0, order.totalAmount - paid);
-  const label =
-    draft.paymentStatus === 'dp_paid'
-      ? 'DP'
-      : draft.paymentStatus === 'paid'
-        ? 'Lunas'
-        : draft.paymentStage === 'dp'
-          ? 'DP'
-          : 'Lunas';
   const modeLabel =
     draft.shippingMode === 'self_courier'
       ? `Kurir Galeri${draft.courierName ? ` (${draft.courierName})` : ''}`
@@ -70,11 +62,36 @@ function buildOrderMessage(order: Order, draft: OrderRowDraft): string {
       : '';
   const typeLabel = order.type === 'auction_win' ? 'lelang' : 'pembelian';
 
-  return `Halo ${order.buyerName}, pembayaran ${label} sebesar Rp${paid.toLocaleString(
+  if (draft.paymentStatus === 'paid') {
+    const confirmedAmount = paid > 0 ? paid : order.totalAmount;
+    return `Halo ${order.buyerName}, pembayaran Lunas sebesar Rp${confirmedAmount.toLocaleString(
+      'id-ID'
+    )} untuk ${typeLabel} ${order.artworkTitle} (${order.orderCode}) sudah kami konfirmasi.\n\nKarya sedang kami siapkan dengan pengiriman ${modeLabel}${etaPart}${
+      trackingParts ? `, resi/info: ${trackingParts}` : ''
+    }.${photoLine}`;
+  }
+
+  if (draft.paymentStatus === 'dp_paid') {
+    return `Halo ${order.buyerName}, pembayaran DP sebesar Rp${paid.toLocaleString(
+      'id-ID'
+    )} untuk ${typeLabel} ${order.artworkTitle} (${order.orderCode}) sudah kami konfirmasi.${remainingLine}\n\nKarya sedang kami siapkan dengan pengiriman ${modeLabel}${etaPart}${
+      trackingParts ? `, resi/info: ${trackingParts}` : ''
+    }.${photoLine}`;
+  }
+
+  if (draft.paymentStatus === 'refunded') {
+    return `Halo ${order.buyerName}, dana untuk ${typeLabel} ${order.artworkTitle} (${order.orderCode}) telah kami proses pengembalian (refund). Silakan hubungi kami jika ada pertanyaan.`;
+  }
+
+  if (draft.paymentStatus === 'failed') {
+    return `Halo ${order.buyerName}, pembayaran untuk ${typeLabel} ${order.artworkTitle} (${order.orderCode}) sebesar Rp${order.totalAmount.toLocaleString(
+      'id-ID'
+    )} belum berhasil/kedaluwarsa. Jika masih berminat, silakan lakukan transfer manual dan unggah bukti transfer di menu Orders.`;
+  }
+
+  return `Halo ${order.buyerName}, pesanan ${typeLabel} ${order.artworkTitle} (${order.orderCode}) sebesar Rp${order.totalAmount.toLocaleString(
     'id-ID'
-  )} untuk ${typeLabel} ${order.artworkTitle} (${order.orderCode}) sudah kami konfirmasi.${remainingLine}\n\nKarya sedang kami siapkan dengan pengiriman ${modeLabel}${etaPart}${
-    trackingParts ? `, resi/info: ${trackingParts}` : ''
-  }.${photoLine}`;
+  )} sedang menunggu pembayaran (DP atau Lunas). Silakan transfer ke rekening galeri lalu unggah bukti transfer di menu Orders agar kami verifikasi dan proses pengiriman (${modeLabel}).`;
 }
 
 export const CmsOrdersSection: React.FC<CmsOrdersSectionProps> = ({
@@ -100,7 +117,12 @@ export const CmsOrdersSection: React.FC<CmsOrdersSectionProps> = ({
       balanceDueDate: ord.balanceDueDate || '',
       fulfillmentStatus: ord.fulfillmentStatus,
       shippingMode:
-        ord.shippingMode || (ord.shippingMethod === 'self_pickup' ? 'pickup' : 'self_courier'),
+        ord.shippingMode ||
+        (ord.shippingMethod === 'self_pickup'
+          ? 'pickup'
+          : /international|dhl|fedex|cargo|freight/i.test(ord.shippingDetails.destinationCity || '')
+            ? 'external_cargo'
+            : 'self_courier'),
       courierName: ord.courierName || '',
       trackingNumber: ord.trackingNumber || '',
       etaText: ord.etaText || '',
@@ -257,6 +279,19 @@ export const CmsOrdersSection: React.FC<CmsOrdersSectionProps> = ({
                     <p className="text-[11px] uppercase font-semibold text-[#1E3A8A]">
                       {ord.paymentStatus.replace(/_/g, ' ')} · {ord.fulfillmentStatus.replace(/_/g, ' ')}
                     </p>
+                    {ord.autoExpired && ord.paymentStatus === 'failed' ? (
+                      <p className="text-[11px] font-medium text-red-700">
+                        Auto-expired (24h unpaid)
+                      </p>
+                    ) : (
+                      ord.paymentStatus === 'pending' &&
+                      !ord.proofUrl &&
+                      ord.paymentExpiresAt && (
+                        <p className="text-[11px] text-amber-800">
+                          Auto-expires: {formatDateTime(ord.paymentExpiresAt)}
+                        </p>
+                      )
+                    )}
                   </div>
                 </div>
 

@@ -34,6 +34,7 @@ import {
   type AuthenticatedRequest,
 } from './server/security';
 import {
+  PAYMENT_EXPIRY_MS,
   addAuditLog,
   buyItNowAtomic,
   calculateShippingQuote,
@@ -1113,6 +1114,7 @@ app.post(
           fulfillmentStatus: 'awaiting_payment',
           paymentMethod: sanitizeText(req.body?.paymentMethod, 40) || 'va_bca',
           paymentGatewayRef: `PAY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+          paymentExpiresAt: new Date(Date.now() + PAYMENT_EXPIRY_MS).toISOString(),
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         };
@@ -1286,6 +1288,10 @@ app.post(
             amountPaidIdr: initialPaymentStatus === 'paid' ? itemTotal : 0,
             remainingBalanceIdr: initialPaymentStatus === 'paid' ? 0 : itemTotal,
             preShipPhotos: [],
+            paymentExpiresAt:
+              initialPaymentStatus === 'pending'
+                ? new Date(Date.now() + PAYMENT_EXPIRY_MS).toISOString()
+                : undefined,
             createdAt: nowIso,
             updatedAt: nowIso,
           };
@@ -2214,6 +2220,7 @@ app.post(
       preShipPhotos: [],
       returnPhotos: [],
       notes,
+      paymentExpiresAt: new Date(Date.now() + PAYMENT_EXPIRY_MS).toISOString(),
       createdAt: nowIso,
       updatedAt: nowIso,
     };

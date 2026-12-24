@@ -234,6 +234,8 @@ export interface Order {
   etaText?: string;
   preShipPhotos?: string[];
   shippedAt?: string;
+  paymentExpiresAt?: string;
+  autoExpired?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -316,6 +318,8 @@ export interface RentalBooking {
   shippedAt?: string;
   notes?: string;
   adminNotes?: string;
+  paymentExpiresAt?: string;
+  autoExpired?: boolean;
   createdAt: string;
   updatedAt: string;
 }

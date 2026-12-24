@@ -6,11 +6,20 @@ import type {
   AuctionSession,
   AuditLog,
   Order,
+  RentalStatus,
   ShippingMethod,
   ShippingQuote,
   SystemSettings,
   UserNotification,
 } from '../shared/types';
+
+export const PAYMENT_EXPIRY_HOURS = 24;
+export const PAYMENT_EXPIRY_MS = PAYMENT_EXPIRY_HOURS * 60 * 60 * 1000;
+
+const RENTAL_UNPAID_EXPIRABLE_STATUSES = new Set<RentalStatus>([
+  'pending_payment',
+  'awaiting_payment',
+]);
 
 export type SseBroadcaster = (event: string, data: unknown) => void;
 
@@ -451,6 +460,7 @@ export function settleAuctionAtomic(
         fulfillmentStatus: 'awaiting_payment',
         paymentMethod: 'va_bca',
         paymentGatewayRef: `PAY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+        paymentExpiresAt: new Date(Date.now() + PAYMENT_EXPIRY_MS).toISOString(),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -640,6 +650,7 @@ export function buyItNowAtomic(params: {
       fulfillmentStatus: 'awaiting_payment',
       paymentMethod: paymentMethod || 'va_bca',
       paymentGatewayRef: `PAY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+      paymentExpiresAt: new Date(Date.now() + PAYMENT_EXPIRY_MS).toISOString(),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -685,11 +696,139 @@ export function buyItNowAtomic(params: {
   });
 }
 
+export function expireUnpaidOrdersAndRentals(
+  db: GalleryDatabase,
+  broadcast: SseBroadcaster,
+  now = Date.now()
+): boolean {
+  const nowIso = new Date(now).toISOString();
+  let changed = false;
+
+  // 1. Auto-expire unpaid orders with no transfer proof after 24 hours
+  for (const order of db.orders) {
+    if (order.paymentStatus !== 'pending') continue;
+    if (order.proofUrl) continue;
+    if ((order.amountPaidIdr || 0) > 0) continue;
+
+    const deadlineMs = order.paymentExpiresAt
+      ? Date.parse(order.paymentExpiresAt)
+      : Date.parse(order.createdAt) + PAYMENT_EXPIRY_MS;
+    if (!Number.isFinite(deadlineMs) || now < deadlineMs) continue;
+
+    order.paymentStatus = 'failed';
+    order.fulfillmentStatus = 'awaiting_payment';
+    order.autoExpired = true;
+    order.updatedAt = nowIso;
+    changed = true;
+
+    const artwork = db.artworks.find((a) => a.id === order.artworkId);
+    const hasOtherActiveOrder = db.orders.some(
+      (other) =>
+        other.id !== order.id &&
+        other.artworkId === order.artworkId &&
+        (other.paymentStatus === 'paid' ||
+          other.paymentStatus === 'dp_paid' ||
+          other.paymentStatus === 'pending')
+    );
+    let releasedArtwork = false;
+    if (artwork && artwork.status === 'sold' && !hasOtherActiveOrder) {
+      artwork.status = 'available';
+      artwork.updatedAt = nowIso;
+      releasedArtwork = true;
+    }
+
+    createNotification(
+      db,
+      {
+        userId: order.buyerId,
+        type: 'order',
+        title: `Order Expired — ${order.orderCode}`,
+        message: `Unpaid order for "${order.artworkTitle}" expired after ${PAYMENT_EXPIRY_HOURS} hours without a transfer proof.${
+          releasedArtwork ? ' The artwork is now available again.' : ''
+        }`,
+        artworkId: order.artworkId,
+        orderId: order.id,
+      },
+      broadcast
+    );
+
+    addAuditLog(db, {
+      actorId: 'system',
+      actorName: 'Auto-Expiry Scheduler',
+      actorRole: 'system',
+      action: 'AUTO_EXPIRE_ORDER',
+      targetType: 'order',
+      targetId: order.id,
+      details: `Order ${order.orderCode} auto-expired after ${PAYMENT_EXPIRY_HOURS}h unpaid without transfer proof.${
+        releasedArtwork ? ` Released "${order.artworkTitle}" back to available.` : ''
+      }${order.depositApplied > 0 ? ' Review held bid bond deposit manually.' : ''}`,
+    });
+
+    broadcast('artwork:updated', { artworkId: order.artworkId, orderId: order.id });
+  }
+
+  // 2. Auto-expire unpaid rental bookings with no transfer proof after 24 hours
+  if (Array.isArray(db.rentals)) {
+    for (const rental of db.rentals) {
+      if (!RENTAL_UNPAID_EXPIRABLE_STATUSES.has(rental.status)) continue;
+      if (rental.paymentStatus !== 'unpaid') continue;
+      if (rental.proofUrl) continue;
+      if ((rental.amountPaidIdr || 0) > 0) continue;
+
+      const deadlineMs = rental.paymentExpiresAt
+        ? Date.parse(rental.paymentExpiresAt)
+        : Date.parse(rental.createdAt) + PAYMENT_EXPIRY_MS;
+      if (!Number.isFinite(deadlineMs) || now < deadlineMs) continue;
+
+      rental.status = 'cancelled';
+      rental.autoExpired = true;
+      const expiryNote = `Auto-expired after ${PAYMENT_EXPIRY_HOURS} hours without transfer proof.`;
+      rental.adminNotes = rental.adminNotes ? `${rental.adminNotes}\n${expiryNote}` : expiryNote;
+      rental.updatedAt = nowIso;
+      changed = true;
+
+      createNotification(
+        db,
+        {
+          userId: rental.renterId,
+          type: 'order',
+          title: `Rental Expired — ${rental.rentalCode}`,
+          message: `Unpaid rental booking for "${rental.artworkTitle}" (${rental.startDate} to ${rental.endDate}) expired after ${PAYMENT_EXPIRY_HOURS} hours. Those dates are now open again.`,
+          artworkId: rental.artworkId,
+        },
+        broadcast
+      );
+
+      addAuditLog(db, {
+        actorId: 'system',
+        actorName: 'Auto-Expiry Scheduler',
+        actorRole: 'system',
+        action: 'AUTO_EXPIRE_RENTAL',
+        targetType: 'rental',
+        targetId: rental.id,
+        details: `Rental ${rental.rentalCode} auto-expired after ${PAYMENT_EXPIRY_HOURS}h unpaid; dates ${rental.startDate}–${rental.endDate} reopened.`,
+      });
+
+      broadcast('artwork:updated', { artworkId: rental.artworkId, rentalId: rental.id });
+    }
+  }
+
+  return changed;
+}
+
 let schedulerStarted = false;
+let lastExpirySweepMs = 0;
 
 export function startAuctionScheduler(broadcast: SseBroadcaster): void {
   if (schedulerStarted) return;
   schedulerStarted = true;
+
+  // Run one sweep immediately on server start to clear already-stale unpaid records
+  const bootDb = loadDb();
+  if (expireUnpaidOrdersAndRentals(bootDb, broadcast, Date.now())) {
+    void saveDb();
+  }
+  lastExpirySweepMs = Date.now();
 
   setInterval(async () => {
     const db = loadDb();
@@ -750,6 +889,14 @@ export function startAuctionScheduler(broadcast: SseBroadcaster): void {
       // 3. Auto-close and settle expired active auctions
       if (auction.status === 'active' && now >= endMs) {
         await settleAuctionAtomic(auction.id, broadcast, 'expired');
+      }
+    }
+
+    // 4. Auto-expire unpaid orders & rental bookings every 30s
+    if (now - lastExpirySweepMs >= 30 * 1000) {
+      lastExpirySweepMs = now;
+      if (expireUnpaidOrdersAndRentals(db, broadcast, now)) {
+        changed = true;
       }
     }
 

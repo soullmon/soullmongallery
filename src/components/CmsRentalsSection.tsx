@@ -61,14 +61,6 @@ const RENTAL_STATUS_OPTIONS: RentalStatus[] = [
 function buildConfirmationTemplate(rental: RentalBooking, draft: RowDraft): string {
   const paid = Math.max(0, Math.round(draft.amountPaidIdr || 0));
   const remaining = Math.max(0, rental.totalDueIdr - paid);
-  const label =
-    draft.paymentStatus === 'dp_paid'
-      ? 'DP'
-      : draft.paymentStatus === 'paid'
-        ? 'Lunas'
-        : draft.paymentStage === 'dp'
-          ? 'DP'
-          : 'Lunas';
   const modeLabel =
     draft.shippingMode === 'self_courier'
       ? `Kurir Galeri${draft.courierName ? ` (${draft.courierName})` : ''}`
@@ -88,11 +80,30 @@ function buildConfirmationTemplate(rental: RentalBooking, draft: RowDraft): stri
       ? ' Foto kondisi sebelum kirim sudah kami lampirkan.'
       : '';
 
-  return `Halo ${rental.renterName}, pembayaran ${label} sebesar Rp${paid.toLocaleString(
+  if (draft.paymentStatus === 'paid') {
+    const confirmedAmount = paid > 0 ? paid : rental.totalDueIdr;
+    return `Halo ${rental.renterName}, pembayaran Lunas sebesar Rp${confirmedAmount.toLocaleString(
+      'id-ID'
+    )} untuk rental ${rental.artworkTitle} (${rental.rentalCode}) sudah kami konfirmasi.\n\nKarya sedang kami siapkan dengan pengiriman ${modeLabel}${etaPart}${
+      trackingParts ? `, resi/info: ${trackingParts}` : ''
+    }.${photoLine}`;
+  }
+
+  if (draft.paymentStatus === 'dp_paid') {
+    return `Halo ${rental.renterName}, pembayaran DP sebesar Rp${paid.toLocaleString(
+      'id-ID'
+    )} untuk rental ${rental.artworkTitle} (${rental.rentalCode}) sudah kami konfirmasi.${remainingLine}\n\nKarya sedang kami siapkan dengan pengiriman ${modeLabel}${etaPart}${
+      trackingParts ? `, resi/info: ${trackingParts}` : ''
+    }.${photoLine}`;
+  }
+
+  if (draft.paymentStatus === 'refunded') {
+    return `Halo ${rental.renterName}, pembayaran/deposit untuk rental ${rental.artworkTitle} (${rental.rentalCode}) telah kami proses pengembalian (refund). Silakan hubungi kami jika ada pertanyaan.`;
+  }
+
+  return `Halo ${rental.renterName}, booking rental ${rental.artworkTitle} (${rental.rentalCode}) sebesar Rp${rental.totalDueIdr.toLocaleString(
     'id-ID'
-  )} untuk rental ${rental.artworkTitle} (${rental.rentalCode}) sudah kami konfirmasi.${remainingLine}\n\nKarya sedang kami siapkan dengan pengiriman ${modeLabel}${etaPart}${
-    trackingParts ? `, resi/info: ${trackingParts}` : ''
-  }.${photoLine}`;
+  )} sedang menunggu pembayaran (DP atau Lunas). Silakan transfer ke rekening galeri lalu unggah bukti transfer di menu Orders/Rentals agar kami verifikasi dan proses pengiriman (${modeLabel}).`;
 }
 
 export const CmsRentalsSection: React.FC<CmsRentalsSectionProps> = ({
@@ -299,6 +310,21 @@ export const CmsRentalsSection: React.FC<CmsRentalsSectionProps> = ({
                     <p className="text-[11px] font-semibold uppercase text-[#1E3A8A]">
                       {RENTAL_STATUS_LABEL[rental.status] || rental.status}
                     </p>
+                    {rental.autoExpired && rental.status === 'cancelled' ? (
+                      <p className="text-[11px] font-medium text-red-700">
+                        Auto-expired (24h unpaid)
+                      </p>
+                    ) : (
+                      (rental.status === 'pending_payment' ||
+                        rental.status === 'awaiting_payment') &&
+                      rental.paymentStatus === 'unpaid' &&
+                      !rental.proofUrl &&
+                      rental.paymentExpiresAt && (
+                        <p className="text-[11px] text-amber-800">
+                          Auto-expires: {formatDateTime(rental.paymentExpiresAt)}
+                        </p>
+                      )
+                    )}
                   </div>
                 </div>
 

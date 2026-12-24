@@ -324,13 +324,29 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                         </div>
 
                         {needsPayment && settings?.bankTransfer?.accountNumber && (
-                          <div className="text-xs bg-[#FBF9F5] border border-stone-200 px-3 py-2 text-stone-700">
-                            <strong>Bank Transfer:</strong> {settings.bankTransfer.bankName}{' '}
-                            <span className="tabular-nums font-semibold">
-                              {settings.bankTransfer.accountNumber}
-                            </span>{' '}
-                            (a/n {settings.bankTransfer.accountHolder})
+                          <div className="text-xs bg-[#FBF9F5] border border-stone-200 px-3 py-2 text-stone-700 space-y-1">
+                            <p>
+                              <strong>Bank Transfer:</strong> {settings.bankTransfer.bankName}{' '}
+                              <span className="tabular-nums font-semibold">
+                                {settings.bankTransfer.accountNumber}
+                              </span>{' '}
+                              (a/n {settings.bankTransfer.accountHolder})
+                            </p>
+                            {!order.proofUrl && order.paymentExpiresAt && (
+                              <p className="text-[11px] text-amber-800">
+                                Upload transfer proof before{' '}
+                                <strong className="tabular-nums">
+                                  {formatDateTime(order.paymentExpiresAt)}
+                                </strong>{' '}
+                                to keep this artwork reserved.
+                              </p>
+                            )}
                           </div>
+                        )}
+                        {order.autoExpired && order.paymentStatus === 'failed' && (
+                          <p className="text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-2">
+                            This order expired after 24 hours without a transfer proof. The artwork has been released.
+                          </p>
                         )}
 
                         {order.trackingNotes && (
@@ -492,12 +508,23 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                         </div>
 
                         {needsPayment && settings?.bankTransfer?.accountNumber && (
-                          <div className="text-xs bg-[#FBF9F5] border border-stone-200 px-3 py-2 text-stone-700">
-                            <strong>Bank Transfer:</strong> {settings.bankTransfer.bankName}{' '}
-                            <span className="tabular-nums font-semibold">
-                              {settings.bankTransfer.accountNumber}
-                            </span>{' '}
-                            (a/n {settings.bankTransfer.accountHolder})
+                          <div className="text-xs bg-[#FBF9F5] border border-stone-200 px-3 py-2 text-stone-700 space-y-1">
+                            <p>
+                              <strong>Bank Transfer:</strong> {settings.bankTransfer.bankName}{' '}
+                              <span className="tabular-nums font-semibold">
+                                {settings.bankTransfer.accountNumber}
+                              </span>{' '}
+                              (a/n {settings.bankTransfer.accountHolder})
+                            </p>
+                            {!rental.proofUrl && rental.paymentExpiresAt && (
+                              <p className="text-[11px] text-amber-800">
+                                Upload transfer proof before{' '}
+                                <strong className="tabular-nums">
+                                  {formatDateTime(rental.paymentExpiresAt)}
+                                </strong>{' '}
+                                to keep these rental dates reserved.
+                              </p>
+                            )}
                           </div>
                         )}
 
