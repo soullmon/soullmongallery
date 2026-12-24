@@ -754,7 +754,7 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
           </h2>
           <p className="text-xs text-stone-700 leading-relaxed whitespace-pre-wrap">
             {editorial.curatorialNote ||
-              'Every work at Soullmon Gallery originates from physical material exploration in our South Jakarta studio.'}
+              'Every work at soullmongallery originates from physical material exploration in our South Jakarta studio.'}
           </p>
         </section>
       </div>

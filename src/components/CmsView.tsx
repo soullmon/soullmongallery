@@ -26,6 +26,7 @@ import {
   ArrowRight,
   ImagePlus,
   CalendarDays,
+  Sparkles,
 } from 'lucide-react';
 import { api, setAdminToken, type AdminOverviewResponse } from '../api';
 import {
@@ -61,12 +62,13 @@ import type {
 import { ArtworkImage } from './ArtworkImage';
 import { CmsOrdersSection } from './CmsOrdersSection';
 import { CmsRentalsSection } from './CmsRentalsSection';
+import { CmsEventsSection } from './CmsEventsSection';
 
 interface CmsViewProps {
   onDataMutated: () => void;
 }
 
-type CmsTab = 'catalog' | 'auctions' | 'editorial' | 'orders' | 'rentals' | 'settings';
+type CmsTab = 'catalog' | 'auctions' | 'editorial' | 'events' | 'orders' | 'rentals' | 'settings';
 
 export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
   const { formatPrice } = useCurrency();
@@ -938,6 +940,12 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
               { id: 'catalog' as const, label: 'Catalog & COA', icon: LayoutGrid, perm: 'catalog' as const },
               { id: 'auctions' as const, label: 'Auctions & Rules', icon: Gavel, perm: 'auctions' as const },
               { id: 'editorial' as const, label: 'Editorial & SEO', icon: FileText, perm: 'editorial' as const },
+              {
+                id: 'events' as const,
+                label: `Events & Exhibitions${(overview?.events?.length || 0) > 0 ? ` (${overview?.events?.length})` : ''}`,
+                icon: Sparkles,
+                perm: 'editorial' as const,
+              },
               {
                 id: 'orders' as const,
                 label: `Orders & Deposits${(overview?.orders.length || 0) > 0 ? ` (${overview?.orders.length})` : ''}`,
@@ -3379,6 +3387,16 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
             </div>
           )}
 
+          {/* TAB 3B: EVENTS & EXHIBITIONS */}
+          {activeTab === 'events' && overview && (
+            <CmsEventsSection
+              events={overview.events || []}
+              artworks={overview.artworks}
+              onUpdated={(msg) => notifyAction(msg)}
+              onError={(msg) => setCmsError(msg)}
+            />
+          )}
+
           {/* TAB 4B: ARTWORK & DECOR RENTALS */}
           {activeTab === 'rentals' && overview && (
             <CmsRentalsSection
@@ -3802,6 +3820,47 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                       }
                       className="w-full border border-stone-300 px-3 py-2"
                     />
+                  </div>
+                </div>
+
+                <div className="space-y-3 pt-4 border-t border-stone-200">
+                  <div>
+                    <p className="font-semibold text-stone-900 uppercase">
+                      Social Media Links (Footer)
+                    </p>
+                    <p className="text-[11px] text-stone-500 mt-0.5">
+                      Add full URLs for your gallery social channels. Active links automatically unlock the footer icons.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                    {(
+                      [
+                        ['instagram', 'Instagram', 'https://instagram.com/...'],
+                        ['facebook', 'Facebook', 'https://facebook.com/...'],
+                        ['tiktok', 'TikTok', 'https://tiktok.com/@...'],
+                        ['youtube', 'YouTube', 'https://youtube.com/@...'],
+                        ['x', 'X (Twitter)', 'https://x.com/...'],
+                      ] as const
+                    ).map(([key, label, placeholder]) => (
+                      <div key={key}>
+                        <label className="block text-stone-600 mb-1">{label}</label>
+                        <input
+                          type="url"
+                          placeholder={placeholder}
+                          value={settingsDraft.socialLinks?.[key] || ''}
+                          onChange={(e) =>
+                            setSettingsDraft({
+                              ...settingsDraft,
+                              socialLinks: {
+                                ...settingsDraft.socialLinks,
+                                [key]: e.target.value,
+                              },
+                            })
+                          }
+                          className="w-full border border-stone-300 px-3 py-2"
+                        />
+                      </div>
+                    ))}
                   </div>
                 </div>
 

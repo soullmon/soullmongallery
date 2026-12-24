@@ -29,6 +29,12 @@ import { CartDrawerModal } from './components/CartDrawerModal';
 import { CollectorProfileView } from './components/CollectorProfileView';
 import { RentalBookingModal } from './components/RentalBookingModal';
 import { ServicesTermsView } from './components/ServicesTermsView';
+import { SiteFooter } from './components/SiteFooter';
+import { WhatsAppWidget } from './components/WhatsAppWidget';
+import { RefundPolicyView } from './components/RefundPolicyView';
+import { ShippingGuideView } from './components/ShippingGuideView';
+import { EventsExhibitionsView } from './components/EventsExhibitionsView';
+import { CoaVerifyView } from './components/CoaVerifyView';
 
 const CurrencySwitcher: React.FC<{ fullWidth?: boolean }> = ({ fullWidth = false }) => {
   const { currency, setCurrency } = useCurrency();
@@ -116,36 +122,35 @@ const CurrencySwitcher: React.FC<{ fullWidth?: boolean }> = ({ fullWidth = false
 type ActiveRoute =
   | 'catalog'
   | 'auctions'
+  | 'events'
   | 'archive'
+  | 'coa'
   | 'collectors'
   | 'portal'
   | 'profile'
   | 'services'
+  | 'refund'
   | 'privacy'
+  | 'shipping'
   | 'cms';
 
 function detectInitialRoute(): ActiveRoute {
   if (typeof window === 'undefined') return 'catalog';
   const { pathname, hash, search } = window.location;
-  if (pathname === '/cms' || hash === '#cms' || new URLSearchParams(search).has('cms')) {
-    return 'cms';
-  }
-  if (pathname === '/profile' || hash === '#profile' || new URLSearchParams(search).has('profile')) {
-    return 'profile';
-  }
-  if (
-    pathname === '/privacy' ||
-    hash === '#privacy' ||
-    new URLSearchParams(search).has('privacy')
-  ) {
-    return 'privacy';
-  }
+  const params = new URLSearchParams(search);
+  if (pathname === '/cms' || hash === '#cms' || params.has('cms')) return 'cms';
+  if (pathname === '/profile' || hash === '#profile' || params.has('profile')) return 'profile';
+  if (pathname === '/refund' || hash === '#refund' || params.has('refund')) return 'refund';
+  if (pathname === '/shipping' || hash === '#shipping' || params.has('shipping')) return 'shipping';
+  if (pathname === '/events' || hash === '#events' || params.has('events')) return 'events';
+  if (pathname === '/coa' || hash === '#coa' || params.has('coa')) return 'coa';
+  if (pathname === '/privacy' || hash === '#privacy' || params.has('privacy')) return 'privacy';
   if (
     pathname === '/services' ||
     pathname === '/terms' ||
     hash === '#services' ||
     hash === '#terms' ||
-    new URLSearchParams(search).has('services')
+    params.has('services')
   ) {
     return 'services';
   }
@@ -186,6 +191,7 @@ export const App: React.FC = () => {
     }
   });
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
+  const [waOpen, setWaOpen] = useState(false);
   const [unavailableCartRemovedCount, setUnavailableCartRemovedCount] = useState(0);
 
   // Detail & Checkout modals
@@ -259,15 +265,9 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const syncRouteFromUrl = () => {
-      const { pathname, hash, search } = window.location;
-      if (pathname === '/cms' || hash === '#cms' || new URLSearchParams(search).has('cms')) {
-        setRoute('cms');
-      } else if (
-        pathname === '/profile' ||
-        hash === '#profile' ||
-        new URLSearchParams(search).has('profile')
-      ) {
-        setRoute('profile');
+      const next = detectInitialRoute();
+      if (next !== 'catalog' || window.location.pathname === '/' || window.location.hash === '') {
+        setRoute(next);
       }
     };
     window.addEventListener('hashchange', syncRouteFromUrl);
@@ -926,6 +926,40 @@ export const App: React.FC = () => {
               />
             )}
 
+            {route === 'refund' && (
+              <RefundPolicyView
+                settings={bootstrap.settings}
+                onOpenTerms={() => navigate('services')}
+                onOpenPrivacy={() => navigate('privacy')}
+                onOpenWhatsApp={() => setWaOpen(true)}
+              />
+            )}
+
+            {route === 'shipping' && (
+              <ShippingGuideView
+                settings={bootstrap.settings}
+                onOpenCatalog={() => navigate('catalog')}
+                onOpenRefund={() => navigate('refund')}
+                onOpenWhatsApp={() => setWaOpen(true)}
+              />
+            )}
+
+            {route === 'events' && (
+              <EventsExhibitionsView
+                events={bootstrap.events || []}
+                artworks={bootstrap.artworks}
+                editorial={bootstrap.editorial}
+                settings={bootstrap.settings}
+                onSelectArtwork={(id) => setSelectedArtworkId(id)}
+                onOpenWhatsApp={() => setWaOpen(true)}
+                onOpenCatalog={() => navigate('catalog')}
+              />
+            )}
+
+            {route === 'coa' && (
+              <CoaVerifyView onOpenPortal={() => navigate('portal')} />
+            )}
+
             {route === 'cms' && (
               <CmsView
                 onDataMutated={() => {
@@ -938,78 +972,23 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {/* Clean Minimal Footer */}
-      <footer className="no-print border-t border-white/10 bg-black text-stone-400 mt-auto">
-        <div className="max-w-[1380px] mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-center sm:text-left">
-          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1">
-            <span>
-              © 2026{' '}
-              <a
-                href={`https://${bootstrap?.settings?.galleryDomain || 'soullmongallery.com'}`}
-                target="_blank"
-                rel="noreferrer"
-                className="text-stone-300 hover:text-white transition-colors"
-              >
-                {bootstrap?.settings?.galleryDomain || 'soullmongallery.com'}
-              </a>
-            </span>
-            <span className="text-stone-600">·</span>
-            <span>
-              Orders:{' '}
-              <a
-                href={`mailto:${bootstrap?.settings?.orderEmail || 'order@soullmongallery.com'}`}
-                className="text-stone-300 hover:text-white transition-colors"
-              >
-                {bootstrap?.settings?.orderEmail || 'order@soullmongallery.com'}
-              </a>
-            </span>
-            <span className="text-stone-600">·</span>
-            <span>
-              Services & Partnerships:{' '}
-              <a
-                href={`mailto:${bootstrap?.settings?.studioEmail || 'studio@soullmongallery.com'}`}
-                className="text-stone-300 hover:text-white transition-colors"
-              >
-                {bootstrap?.settings?.studioEmail || 'studio@soullmongallery.com'}
-              </a>
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-x-6 gap-y-2 text-stone-300">
-            <button
-              type="button"
-              onClick={() => navigate('services')}
-              className={`hover:text-white transition-colors ${
-                route === 'services' ? 'text-white font-semibold underline underline-offset-4' : ''
-              }`}
-            >
-              Services &amp; Terms
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('privacy')}
-              className={`hover:text-white transition-colors ${
-                route === 'privacy' ? 'text-white font-semibold underline underline-offset-4' : ''
-              }`}
-            >
-              Privacy Policy
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('auctions')}
-              className="hover:text-white transition-colors"
-            >
-              Auction Rules
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('portal')}
-              className="hover:text-white transition-colors"
-            >
-              Verify COA
-            </button>
-          </div>
-        </div>
-      </footer>
+      {/* Complete Black Footer */}
+      <SiteFooter
+        settings={bootstrap?.settings}
+        currentRoute={route}
+        onNavigate={(target) => navigate(target)}
+        onOpenWhatsApp={() => setWaOpen(true)}
+      />
+
+      {/* Floating WhatsApp Chat Bubble */}
+      {route !== 'cms' && (
+        <WhatsAppWidget
+          open={waOpen}
+          onToggle={setWaOpen}
+          settings={bootstrap?.settings}
+          onOpenPrivacy={() => navigate('privacy')}
+        />
+      )}
 
       {/* Modals */}
       <ArtworkDetailModal

@@ -396,6 +396,39 @@ export interface SystemSettings {
     instructions?: string;
   };
   defaultRentalDpPercent?: number;
+  socialLinks?: GallerySocialLinks;
+}
+
+export interface GallerySocialLinks {
+  instagram?: string;
+  facebook?: string;
+  tiktok?: string;
+  youtube?: string;
+  x?: string;
+}
+
+export interface NewsletterSubscriber {
+  id: string;
+  email: string;
+  createdAt: string;
+}
+
+export type GalleryEventStatus = 'upcoming' | 'ongoing' | 'past';
+
+export interface GalleryEvent {
+  id: string;
+  title: string;
+  status: GalleryEventStatus;
+  startDate: string;
+  endDate?: string;
+  location: string;
+  description: string;
+  imageUrl?: string;
+  externalUrl?: string;
+  linkedArtworkIds?: string[];
+  featured?: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface UserNotification {

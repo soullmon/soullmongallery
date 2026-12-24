@@ -12,6 +12,8 @@ import type {
   DepositRecord,
   EditorialContent,
   GalleryCategory,
+  GalleryEvent,
+  NewsletterSubscriber,
   Order,
   RentalBooking,
   ResolvedPreviewMode,
@@ -102,6 +104,8 @@ export interface GalleryDatabase {
   notifications: UserNotification[];
   auditLogs: AuditLog[];
   accounts: StoredAccount[];
+  events?: GalleryEvent[];
+  newsletterSubscribers?: NewsletterSubscriber[];
 }
 
 export const DATA_DIR = path.resolve(process.cwd(), 'data');

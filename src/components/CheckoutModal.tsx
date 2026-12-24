@@ -49,7 +49,7 @@ async function downloadInvoicePdf(params: {
 
   doc.setFont('times', 'bold');
   doc.setFontSize(22);
-  doc.text('SOULLMON GALLERY', 20, 22);
+  doc.text('SOULLMONGALLERY', 20, 22);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.text('INVOICE / TAGIHAN PEMBELIAN', 20, 29);

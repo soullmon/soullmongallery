@@ -7,6 +7,7 @@ import type {
   DepositRecord,
   EditorialContent,
   GalleryCategory,
+  GalleryEvent,
   Order,
   PaymentCapabilities,
   PublicCollectorEntry,
@@ -35,6 +36,7 @@ export interface BootstrapResponse {
   artworks: Artwork[];
   auctions: PublicAuction[];
   collectors: PublicCollectorEntry[];
+  events?: GalleryEvent[];
   editorial: EditorialContent;
   settings: SystemSettings;
   paymentCapabilities?: PaymentCapabilities;
@@ -55,6 +57,7 @@ export interface AdminOverviewResponse {
   deposits: DepositRecord[];
   orders: Order[];
   rentals?: RentalBooking[];
+  events?: GalleryEvent[];
   editorial: EditorialContent;
   settings: SystemSettings;
   auditLogs: AuditLog[];
@@ -159,6 +162,13 @@ export const api = {
     apiRequest<ShippingQuote>('/api/shipping/calculate', {
       method: 'POST',
       body: JSON.stringify(payload),
+      tokenMode: 'none',
+    }),
+
+  subscribeNewsletter: (email: string) =>
+    apiRequest<{ subscribed: boolean; alreadySubscribed: boolean }>('/api/newsletter', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
       tokenMode: 'none',
     }),
 
@@ -589,6 +599,51 @@ export const api = {
     apiRequest<{ editorial: EditorialContent }>('/api/admin/editorial', {
       method: 'PUT',
       body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminCreateEvent: (payload: {
+    title: string;
+    status: GalleryEvent['status'];
+    startDate: string;
+    endDate?: string;
+    location: string;
+    description: string;
+    imageUrl?: string;
+    externalUrl?: string;
+    linkedArtworkIds?: string[];
+    featured?: boolean;
+  }) =>
+    apiRequest<{ event: GalleryEvent }>('/api/admin/events', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminUpdateEvent: (
+    id: string,
+    payload: Partial<{
+      title: string;
+      status: GalleryEvent['status'];
+      startDate: string;
+      endDate?: string;
+      location: string;
+      description: string;
+      imageUrl?: string;
+      externalUrl?: string;
+      linkedArtworkIds?: string[];
+      featured?: boolean;
+    }>
+  ) =>
+    apiRequest<{ event: GalleryEvent }>(`/api/admin/events/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+      tokenMode: 'admin',
+    }),
+
+  adminDeleteEvent: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/admin/events/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
       tokenMode: 'admin',
     }),
 

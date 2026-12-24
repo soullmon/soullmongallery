@@ -71,6 +71,8 @@ import type {
   ArtworkStatus,
   AuctionSession,
   GalleryCategory,
+  GalleryEvent,
+  GalleryEventStatus,
   Order,
   ProvenanceEntry,
   PublicCollectorEntry,
@@ -244,6 +246,7 @@ app.get('/api/bootstrap', (req, res) => {
     artworks: visibleArtworks,
     auctions: publicAuctions,
     collectors,
+    events: db.events || [],
     editorial: db.editorial,
     settings: db.settings,
     paymentCapabilities: getPaymentCapabilities(),
@@ -1783,6 +1786,7 @@ app.get('/api/admin/overview', requireAdmin(), (_req, res) => {
     deposits: db.deposits,
     orders: db.orders,
     rentals: db.rentals || [],
+    events: db.events || [],
     editorial: db.editorial,
     settings: db.settings,
     auditLogs: db.auditLogs,
@@ -4199,6 +4203,27 @@ app.put('/api/admin/settings', requireAdmin('settings'), async (req: Authenticat
       instructions: sanitizeText(bt.instructions, 800) || undefined,
     };
   }
+  if (b.socialLinks && typeof b.socialLinks === 'object') {
+    const raw = b.socialLinks as Record<string, unknown>;
+    const cleanHttpUrl = (val: unknown): string | undefined => {
+      const s = sanitizeText(val, 240).trim();
+      if (!s) return undefined;
+      try {
+        const parsed = new URL(s.startsWith('http://') || s.startsWith('https://') ? s : `https://${s}`);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+        return parsed.toString();
+      } catch {
+        return undefined;
+      }
+    };
+    db.settings.socialLinks = {
+      instagram: cleanHttpUrl(raw.instagram),
+      facebook: cleanHttpUrl(raw.facebook),
+      tiktok: cleanHttpUrl(raw.tiktok),
+      youtube: cleanHttpUrl(raw.youtube),
+      x: cleanHttpUrl(raw.x),
+    };
+  }
   if (b.defaultRentalDpPercent !== undefined) {
     const pct = Math.round(Number(b.defaultRentalDpPercent));
     if (Number.isFinite(pct)) {
@@ -4274,6 +4299,177 @@ app.put('/api/admin/settings', requireAdmin('settings'), async (req: Authenticat
   await saveDb();
   broadcastSse('artwork:updated', { settings: db.settings });
   res.json({ settings: db.settings });
+});
+
+app.post(
+  '/api/newsletter',
+  rateLimit({ windowMs: 60000, max: 10, keyPrefix: 'newsletter_sub' }),
+  async (req, res) => {
+    const emailResult = validateAndNormalizeEmail(req.body?.email);
+    if (!emailResult.ok) {
+      res.status(400).json({ error: emailResult.error || 'Please enter a valid email address.' });
+      return;
+    }
+    const email = emailResult.email;
+    const db = loadDb();
+    if (!Array.isArray(db.newsletterSubscribers)) {
+      db.newsletterSubscribers = [];
+    }
+    const existing = db.newsletterSubscribers.find((s) => s.email === email);
+    if (existing) {
+      res.json({ subscribed: true, alreadySubscribed: true });
+      return;
+    }
+    db.newsletterSubscribers.push({
+      id: `sub-${crypto.randomBytes(6).toString('hex')}`,
+      email,
+      createdAt: new Date().toISOString(),
+    });
+    await saveDb();
+    res.status(201).json({ subscribed: true, alreadySubscribed: false });
+  }
+);
+
+function sanitizeEventExternalUrl(raw: unknown): string | undefined {
+  const s = sanitizeText(raw, 280).trim();
+  if (!s) return undefined;
+  try {
+    const parsed = new URL(s.startsWith('http://') || s.startsWith('https://') ? s : `https://${s}`);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+app.post('/api/admin/events', requireAdmin('editorial'), async (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  const title = sanitizeText(req.body?.title, 140);
+  if (!title) {
+    res.status(400).json({ error: 'Event title is required.' });
+    return;
+  }
+  const statusRaw = req.body?.status;
+  const status: GalleryEventStatus =
+    statusRaw === 'ongoing' || statusRaw === 'past' ? statusRaw : 'upcoming';
+  const startDate = sanitizeText(req.body?.startDate, 40) || new Date().toISOString().slice(0, 10);
+  const endDate = sanitizeText(req.body?.endDate, 40) || undefined;
+  const location = sanitizeText(req.body?.location, 160);
+  const description = sanitizeText(req.body?.description, 2000);
+  const imageUrl = req.body?.imageUrl ? sanitizeImageOrDocUrl(req.body.imageUrl) || undefined : undefined;
+  const externalUrl = sanitizeEventExternalUrl(req.body?.externalUrl);
+  const linkedArtworkIds = Array.isArray(req.body?.linkedArtworkIds)
+    ? req.body.linkedArtworkIds
+        .filter((x: unknown): x is string => typeof x === 'string')
+        .filter((id: string) => db.artworks.some((a) => a.id === id))
+        .slice(0, 20)
+    : [];
+  const featured = Boolean(req.body?.featured);
+
+  const now = new Date().toISOString();
+  const event: GalleryEvent = {
+    id: `evt-${crypto.randomBytes(6).toString('hex')}`,
+    title,
+    status,
+    startDate,
+    endDate,
+    location,
+    description,
+    imageUrl,
+    externalUrl,
+    linkedArtworkIds,
+    featured,
+    createdAt: now,
+    updatedAt: now,
+  };
+  if (!Array.isArray(db.events)) db.events = [];
+  db.events.unshift(event);
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+    action: 'CREATE_EVENT',
+    targetType: 'event',
+    targetId: event.id,
+    details: `Created event/exhibition "${event.title}".`,
+  });
+  await saveDb();
+  broadcastSse('artwork:updated', { eventId: event.id });
+  res.status(201).json({ event });
+});
+
+app.put('/api/admin/events/:id', requireAdmin('editorial'), async (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  if (!Array.isArray(db.events)) db.events = [];
+  const event = db.events.find((e) => e.id === req.params.id);
+  if (!event) {
+    res.status(404).json({ error: 'Event not found.' });
+    return;
+  }
+  const b = req.body || {};
+  if (b.title !== undefined) {
+    const title = sanitizeText(b.title, 140);
+    if (!title) {
+      res.status(400).json({ error: 'Event title cannot be empty.' });
+      return;
+    }
+    event.title = title;
+  }
+  if (b.status === 'upcoming' || b.status === 'ongoing' || b.status === 'past') {
+    event.status = b.status;
+  }
+  if (b.startDate !== undefined) event.startDate = sanitizeText(b.startDate, 40) || event.startDate;
+  if (b.endDate !== undefined) event.endDate = sanitizeText(b.endDate, 40) || undefined;
+  if (b.location !== undefined) event.location = sanitizeText(b.location, 160);
+  if (b.description !== undefined) event.description = sanitizeText(b.description, 2000);
+  if (b.imageUrl !== undefined) {
+    event.imageUrl = b.imageUrl ? sanitizeImageOrDocUrl(b.imageUrl) || undefined : undefined;
+  }
+  if (b.externalUrl !== undefined) event.externalUrl = sanitizeEventExternalUrl(b.externalUrl);
+  if (Array.isArray(b.linkedArtworkIds)) {
+    event.linkedArtworkIds = b.linkedArtworkIds
+      .filter((x: unknown): x is string => typeof x === 'string')
+      .filter((id: string) => db.artworks.some((a) => a.id === id))
+      .slice(0, 20);
+  }
+  if (b.featured !== undefined) event.featured = Boolean(b.featured);
+  event.updatedAt = new Date().toISOString();
+
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+    action: 'UPDATE_EVENT',
+    targetType: 'event',
+    targetId: event.id,
+    details: `Updated event/exhibition "${event.title}".`,
+  });
+  await saveDb();
+  broadcastSse('artwork:updated', { eventId: event.id });
+  res.json({ event });
+});
+
+app.delete('/api/admin/events/:id', requireAdmin('editorial'), async (req: AuthenticatedRequest, res) => {
+  const db = loadDb();
+  if (!Array.isArray(db.events)) db.events = [];
+  const idx = db.events.findIndex((e) => e.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Event not found.' });
+    return;
+  }
+  const [removed] = db.events.splice(idx, 1);
+  addAuditLog(db, {
+    actorId: req.user!.id,
+    actorName: req.user!.name,
+    actorRole: req.user!.role === 'owner' ? 'owner' : 'staff',
+    action: 'DELETE_EVENT',
+    targetType: 'event',
+    targetId: removed.id,
+    details: `Deleted event/exhibition "${removed.title}".`,
+  });
+  await saveDb();
+  broadcastSse('artwork:updated', { eventId: removed.id });
+  res.json({ deleted: true });
 });
 
 app.post('/api/admin/staff', requireAdmin(), async (req: AuthenticatedRequest, res) => {

@@ -1,0 +1,490 @@
+{
+  "artworks": [
+    {
+      "id": "art-1",
+      "accessionNumber": "SG-2023-001",
+      "title": "Bonfirefiles",
+      "artist": "Soullmon",
+      "category": "Paintings",
+      "medium": "Oil Paint on Linen Canvas",
+      "year": "2023",
+      "dimensions": {
+        "widthCm": 100,
+        "heightCm": 100,
+        "depthCm": 4,
+        "label": "100 × 100 × 4 cm"
+      },
+      "weightKg": 6.5,
+      "condition": "Mint — Studio Original, Teak Wood Frame Installed",
+      "edition": "Unique Work (1/1)",
+      "priceIdr": 28500000,
+      "saleMode": "both",
+      "status": "available",
+      "images": [
+        "/gallery/featured.jpeg",
+        "/gallery/featured2.jpeg"
+      ],
+      "story": "Inspired by the dying embers of a coastal bonfire along Northern Java slowly dissolving into nocturnal blue mist. Layered palette knife strokes build thick impasto textures that catch ambient room light.",
+      "provenance": [
+        {
+          "year": "2023",
+          "event": "Completed at Soullmon Studio",
+          "holder": "Soullmon Studio"
+        },
+        {
+          "year": "2024",
+          "event": "Selected Exhibition \"Layers of Light\", Kemang Art Space",
+          "holder": "Soullmon Studio"
+        },
+        {
+          "year": "2026",
+          "event": "Released for This Season’s Curated Auction",
+          "holder": "soullmongallery"
+        }
+      ],
+      "coa": {
+        "certificateNo": "COA-SG-2023-001",
+        "issuedDate": "2023-11-14",
+        "signedBy": "Soullmon (Artist & Curator)",
+        "verificationHash": "SG-SHA256-8F9A21C04B",
+        "notes": "Hand-signed on canvas verso with embossed studio seal and archival micro-tag."
+      },
+      "rental": {
+        "enabled": true,
+        "dailyRateIdr": 450000,
+        "weeklyRateIdr": 2200000,
+        "monthlyRateIdr": 4500000,
+        "securityDepositIdr": 3000000,
+        "minDays": 3,
+        "maxDays": 180,
+        "notes": "Includes protective gallery hanging hardware. Return in original condition."
+      },
+      "featured": true,
+      "createdAt": "2026-09-25T07:09:18.861Z",
+      "updatedAt": "2026-12-24T05:09:18.861Z"
+    },
+    {
+      "id": "art-2",
+      "accessionNumber": "SG-2024-002",
+      "title": "Silent Observer",
+      "artist": "Soullmon",
+      "category": "Sculptures & Toys",
+      "medium": "Hand-Cast Resin & Matte Acrylic",
+      "year": "2024",
+      "dimensions": {
+        "widthCm": 32,
+        "heightCm": 48,
+        "depthCm": 28,
+        "label": "32 × 48 × 28 cm"
+      },
+      "weightKg": 4.8,
+      "condition": "Mint — Includes Archival Wooden Box",
+      "edition": "Limited Edition #02 / 05",
+      "priceIdr": 14500000,
+      "saleMode": "both",
+      "status": "available",
+      "images": [
+        "/gallery/sculpt1.jpeg"
+      ],
+      "story": "Collectible figurative sculpture blending serene geometric forms with hand-layered matte acrylic pigments. Each edition bears unique hand-brushed surface detailing.",
+      "provenance": [
+        {
+          "year": "2024",
+          "event": "Cast and hand-painted at Jakarta Studio",
+          "holder": "Soullmon Studio"
+        },
+        {
+          "year": "2026",
+          "event": "Entered Limited Collectible Auction Catalog",
+          "holder": "soullmongallery"
+        }
+      ],
+      "coa": {
+        "certificateNo": "COA-SG-2024-002",
+        "issuedDate": "2024-05-20",
+        "signedBy": "Soullmon",
+        "verificationHash": "SG-SHA256-3D4E98A11F",
+        "notes": "Serial number engraved on the sculpture base alongside archival printed certificate."
+      },
+      "featured": false,
+      "createdAt": "2026-10-25T07:09:18.861Z",
+      "updatedAt": "2026-12-24T03:09:18.861Z"
+    },
+    {
+      "id": "art-3",
+      "accessionNumber": "SG-2024-003",
+      "title": "Color Field V",
+      "artist": "Soullmon",
+      "category": "Paintings",
+      "medium": "Oil Paint & Mineral Pigments on Belgian Linen",
+      "year": "2024",
+      "dimensions": {
+        "widthCm": 140,
+        "heightCm": 160,
+        "depthCm": 5,
+        "label": "140 × 160 × 5 cm"
+      },
+      "weightKg": 11.2,
+      "condition": "Mint — Ready to Hang",
+      "edition": "Unique Work (1/1)",
+      "priceIdr": 36000000,
+      "saleMode": "direct",
+      "status": "available",
+      "images": [
+        "/gallery/paint3.png"
+      ],
+      "story": "An exploration of contrasting color fields between deep lapis blue and warm ochre, examining spatial tension and the density of natural mineral pigments.",
+      "provenance": [
+        {
+          "year": "2024",
+          "event": "Created for the Color Field study series",
+          "holder": "Soullmon Studio"
+        }
+      ],
+      "coa": {
+        "certificateNo": "COA-SG-2024-003",
+        "issuedDate": "2024-09-12",
+        "signedBy": "Soullmon",
+        "verificationHash": "SG-SHA256-7B12C4E89A",
+        "notes": "Hologrammed physical certificate and verified digital archival record."
+      },
+      "featured": false,
+      "createdAt": "2026-11-04T07:09:18.861Z",
+      "updatedAt": "2026-12-23T21:09:18.861Z"
+    },
+    {
+      "id": "art-4",
+      "accessionNumber": "SG-2023-004",
+      "title": "Dream State Tapestry",
+      "artist": "Soullmon",
+      "category": "Textiles & Fabrics",
+      "medium": "Natural-Dyed Woven Cotton & Hand Embroidery",
+      "year": "2023",
+      "dimensions": {
+        "widthCm": 110,
+        "heightCm": 150,
+        "depthCm": 3,
+        "label": "110 × 150 × 3 cm"
+      },
+      "weightKg": 3.4,
+      "condition": "Mint — Mounted with Sungkai Wood Hanging Rod",
+      "edition": "Unique Work (1/1)",
+      "priceIdr": 18500000,
+      "saleMode": "direct",
+      "status": "available",
+      "images": [
+        "/gallery/fabric1.jpeg"
+      ],
+      "story": "Wall textile uniting traditional handloom weaving with expressive contemporary embroidery dyed in natural indigo and sappanwood.",
+      "provenance": [
+        {
+          "year": "2023",
+          "event": "Natural-dye collaboration in Bandung & Jakarta Studio",
+          "holder": "Soullmon Studio"
+        }
+      ],
+      "coa": {
+        "certificateNo": "COA-SG-2023-004",
+        "issuedDate": "2023-08-03",
+        "signedBy": "Soullmon",
+        "verificationHash": "SG-SHA256-9A2C11F50D",
+        "notes": "Woven textile label hand-stitched on the reverse side of the piece."
+      },
+      "featured": false,
+      "createdAt": "2026-11-14T07:09:18.861Z",
+      "updatedAt": "2026-12-23T19:09:18.861Z"
+    },
+    {
+      "id": "art-5",
+      "accessionNumber": "SG-2025-005",
+      "title": "Urban Decay — Archival Print",
+      "artist": "Soullmon",
+      "category": "Prints & Editions",
+      "medium": "Archival Pigment Giclée on Hahnemühle Photo Rag 308gsm",
+      "year": "2025",
+      "dimensions": {
+        "widthCm": 50,
+        "heightCm": 70,
+        "depthCm": 2,
+        "label": "50 × 70 × 2 cm"
+      },
+      "weightKg": 1.8,
+      "condition": "Mint — Unframed (Shipped in Archival Protective Tube)",
+      "edition": "Numbered Edition 04 / 20",
+      "priceIdr": 4200000,
+      "saleMode": "direct",
+      "status": "available",
+      "images": [
+        "/gallery/print1.jpeg",
+        "/gallery/print2.jpeg"
+      ],
+      "story": "A documentary series of urban architectural fragments reworked through museum-grade pigment printing rated for over 100 years of color stability.",
+      "provenance": [
+        {
+          "year": "2025",
+          "event": "Printed and hand-signed at Soullmon Print Lab",
+          "holder": "Soullmon Studio"
+        }
+      ],
+      "coa": {
+        "certificateNo": "COA-SG-2025-005",
+        "issuedDate": "2025-02-18",
+        "signedBy": "Soullmon",
+        "verificationHash": "SG-SHA256-4E77B2D901",
+        "notes": "Edition number inscribed in archival pencil with blind studio emboss."
+      },
+      "featured": false,
+      "createdAt": "2026-11-24T07:09:18.861Z",
+      "updatedAt": "2026-12-24T02:09:18.861Z"
+    },
+    {
+      "id": "art-6",
+      "accessionNumber": "SG-2025-006",
+      "title": "Nocturne Fragments",
+      "artist": "Soullmon",
+      "category": "Paintings",
+      "medium": "Acrylic, Charcoal & Oil Pastel on Canvas",
+      "year": "2025",
+      "dimensions": {
+        "widthCm": 90,
+        "heightCm": 120,
+        "depthCm": 4,
+        "label": "90 × 120 × 4 cm"
+      },
+      "weightKg": 5.9,
+      "condition": "Mint — Studio Original",
+      "edition": "Unique Work (1/1)",
+      "priceIdr": 22000000,
+      "saleMode": "both",
+      "status": "available",
+      "images": [
+        "/gallery/paint2.jpeg"
+      ],
+      "story": "Spontaneous charcoal gestures layered beneath translucent acrylic washes capturing the nocturnal pulse of the metropolis.",
+      "provenance": [
+        {
+          "year": "2025",
+          "event": "Soullmon Studio Jakarta",
+          "holder": "Soullmon Studio"
+        }
+      ],
+      "coa": {
+        "certificateNo": "COA-SG-2025-006",
+        "issuedDate": "2025-11-01",
+        "signedBy": "Soullmon",
+        "verificationHash": "SG-SHA256-6C30F1A78E",
+        "notes": "Official Certificate of Authenticity issued upon transfer of ownership."
+      },
+      "featured": false,
+      "createdAt": "2026-12-04T07:09:18.861Z",
+      "updatedAt": "2026-12-24T06:09:18.861Z"
+    },
+    {
+      "id": "art-7",
+      "accessionNumber": "SG-2023-007",
+      "title": "To You Live Again",
+      "artist": "Soullmon",
+      "category": "Paintings",
+      "medium": "Oil Paint on Canvas",
+      "year": "2023",
+      "dimensions": {
+        "widthCm": 80,
+        "heightCm": 80,
+        "depthCm": 4,
+        "label": "80 × 80 × 4 cm"
+      },
+      "weightKg": 5.2,
+      "condition": "Private Collection",
+      "edition": "Unique Work (1/1)",
+      "priceIdr": 19500000,
+      "saleMode": "direct",
+      "status": "sold",
+      "images": [
+        "/gallery/paint1.jpeg"
+      ],
+      "story": "An early Jakarta-period painting balancing warm-cool tonal contrasts with raw spontaneous brushwork.",
+      "provenance": [
+        {
+          "year": "2023",
+          "event": "Created at Soullmon Studio",
+          "holder": "Soullmon Studio"
+        },
+        {
+          "year": "2024",
+          "event": "Acquired by Private Collector — Jakarta",
+          "holder": "Private Collection (M. Pratama)"
+        }
+      ],
+      "coa": {
+        "certificateNo": "COA-SG-2023-007",
+        "issuedDate": "2023-06-15",
+        "signedBy": "Soullmon",
+        "verificationHash": "SG-SHA256-1A55D9C33B",
+        "notes": "Delivered with full archival provenance documentation."
+      },
+      "featured": false,
+      "createdAt": "2026-08-26T07:09:18.861Z",
+      "updatedAt": "2026-11-24T07:09:18.861Z"
+    }
+  ],
+  "auctions": [],
+  "autoBidLimits": {},
+  "deposits": [],
+  "orders": [],
+  "editorial": {
+    "heroTitle": "THE EYES OF SOULLMON",
+    "heroSubtitle": "A private curated platform for original paintings, collectible sculptures, and archival editions — available through direct acquisition and certified real-time auctions.",
+    "heroBannerImage": "/gallery/featured.jpeg",
+    "featuredArtworkId": "art-1",
+    "featuredBannerImage": "",
+    "curatorialNote": "Every work at soullmongallery originates from physical material exploration in our Jakarta studio. From thick impasto oil canvases to hand-cast resin sculptures, each piece includes a serialized Certificate of Authenticity (COA) and full provenance archive.",
+    "collectionStatement": "We pair transparent live bidding with anti-sniping protection and museum-grade wooden crating so every piece arrives safely in your private collection.",
+    "artistBio": "Soullmon (b. 2001, West Java) is a contemporary visual artist based in North Jakarta. His practice explores the tension between organic expressive brushwork, raw tactile matter, and architectural spatial structure. Alongside linen canvas paintings, he produces limited-edition sculptures and natural-dyed textiles.",
+    "artistOrigin": "West Java, Indonesia",
+    "artistResidence": "North Jakarta, Indonesia",
+    "artistImage": "/profile.jpeg",
+    "auctionRules": [
+      "Auction clocks are synchronized to the central server time. Bids placed within the final 2 minutes automatically extend the closing timer by 2 minutes (anti-sniping).",
+      "Lots marked Deposit Required require a verified bid bond before placing bids. Deposits are refunded in full if you do not win.",
+      "Auto-Bid automatically increments your bid by the minimum step up to your configured maximum limit.",
+      "Auction winners must complete settlement within 48 hours after closing; non-payment may result in forfeiture of the security deposit.",
+      "Buy It Now immediately closes the auction session and secures the work for the first collector to confirm acquisition."
+    ],
+    "seoTitle": "soullmongallery — Fine Art, Collectibles & Auctions",
+    "seoDescription": "Official platform for soullmongallery original paintings and collectibles with direct acquisition, auctions, and verified COA records."
+  },
+  "settings": {
+    "volumetricDivisor": 6000,
+    "ratePerKgIdr": 22000,
+    "woodenCrateBaseIdr": 250000,
+    "woodenCratePerM2Idr": 180000,
+    "insuranceRatePercent": 1.5,
+    "pickupAddress": "soullmongallery Studio, Jl. Kemang Timur No. 42, North Jakarta 12730",
+    "galleryDomain": "soullmongallery.com",
+    "studioEmail": "studio@soullmongallery.com",
+    "orderEmail": "order@soullmongallery.com",
+    "defaultCurrency": "USD",
+    "currencyRates": {
+      "USD": 16000,
+      "IDR": 1,
+      "SGD": 11900,
+      "EUR": 17400,
+      "GBP": 20400
+    },
+    "paymentMethods": [
+      {
+        "id": "stripe_card",
+        "label": "Credit / Debit Card & Apple Pay (USD / Global)",
+        "enabled": true,
+        "instructions": "International Visa, Mastercard, Amex & digital card payments via Stripe."
+      },
+      {
+        "id": "va_bca",
+        "label": "Bank Virtual Account",
+        "enabled": true,
+        "instructions": "Automated verification via Midtrans / gallery payment gateway."
+      },
+      {
+        "id": "qris",
+        "label": "QRIS National",
+        "enabled": true,
+        "instructions": "Supports all major digital wallets & mobile banking up to IDR 10 million."
+      },
+      {
+        "id": "cc_escrow",
+        "label": "Credit Card / Deposit Hold",
+        "enabled": true,
+        "instructions": "Ideal for temporary authorization of auction security deposits (bid bond)."
+      },
+      {
+        "id": "wire_transfer",
+        "label": "Collector Bank Wire (High-Value)",
+        "enabled": true,
+        "instructions": "Recommended for acquisitions above IDR 25 million with curator confirmation."
+      }
+    ],
+    "categories": [
+      {
+        "id": "cat-paintings",
+        "name": "Paintings",
+        "defaultPreviewMode": "room"
+      },
+      {
+        "id": "cat-sculptures",
+        "name": "Sculptures & Toys",
+        "defaultPreviewMode": "pedestal"
+      },
+      {
+        "id": "cat-bags",
+        "name": "Bags & Accessories",
+        "defaultPreviewMode": "pedestal"
+      },
+      {
+        "id": "cat-textiles",
+        "name": "Textiles & Fabrics",
+        "defaultPreviewMode": "room"
+      },
+      {
+        "id": "cat-prints",
+        "name": "Prints & Editions",
+        "defaultPreviewMode": "room"
+      },
+      {
+        "id": "cat-special",
+        "name": "Special Collectibles",
+        "defaultPreviewMode": "pedestal"
+      }
+    ],
+    "categoryPreviewModes": {
+      "Paintings": "room",
+      "Sculptures & Toys": "pedestal",
+      "Bags & Accessories": "pedestal",
+      "Textiles & Fabrics": "room",
+      "Prints & Editions": "room",
+      "Special Collectibles": "pedestal"
+    },
+    "roomWalls": [
+      {
+        "id": "museum",
+        "label": "Museum",
+        "imageUrl": "/assets/aistudio/museum_0c2eaa3e.jpeg",
+        "defaultX": 50,
+        "defaultY": 47,
+        "defaultWidthCm": 360
+      },
+      {
+        "id": "office",
+        "label": "Office",
+        "imageUrl": "/assets/aistudio/office_523ef558.jpeg",
+        "defaultX": 66,
+        "defaultY": 45,
+        "defaultWidthCm": 420
+      },
+      {
+        "id": "bedroom",
+        "label": "Bedroom",
+        "imageUrl": "/assets/aistudio/bedroom_32460765.jpeg",
+        "defaultX": 48,
+        "defaultY": 31,
+        "defaultWidthCm": 360
+      }
+    ]
+  },
+  "notifications": [],
+  "auditLogs": [
+    {
+      "id": "audit-seed-1",
+      "actorId": "system",
+      "actorName": "Gallery System",
+      "actorRole": "system",
+      "action": "INITIALIZE_CATALOG",
+      "targetType": "system",
+      "targetId": "seed",
+      "details": "Initialized catalog with 7 artworks.",
+      "createdAt": "2026-12-24T05:09:18.861Z"
+    }
+  ],
+  "accounts": [],
+  "rentals": [],
+  "newsletterSubscribers": []
+}
