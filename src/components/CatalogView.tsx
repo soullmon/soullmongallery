@@ -430,7 +430,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 placeholder="Search title, medium, accession..."
                 className={`w-full border pl-9 pr-3 py-1.5 text-xs focus:outline-none transition-colors ${
                   signatureMode
-                    ? 'border-white/25 bg-white/10 text-white placeholder:text-blue-100/60 focus:border-[#FDE047]'
+                    ? 'border-white/25 bg-black text-white placeholder:text-stone-400 focus:border-white/70'
                     : 'border-stone-300 bg-white text-stone-900 focus:border-[#1E3A8A]'
                 }`}
               />
@@ -449,14 +449,14 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 onClick={() => setSignatureMode((prev) => !prev)}
                 className={`group inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border transition-all cursor-pointer shrink-0 ${
                   signatureMode
-                    ? 'bg-white/10 border-[#FFB963]/70 shadow-[0_0_20px_rgba(255,185,99,0.22)]'
+                    ? 'bg-white/10 border-white/35'
                     : 'bg-white border-stone-200 hover:border-stone-400'
                 }`}
               >
                 <span
                   aria-hidden="true"
                   className={`w-5 h-5 rounded-full soullmon-mode-orb shrink-0 ${
-                    signatureMode ? 'scale-110 ring-2 ring-[#FFB963]/70' : ''
+                    signatureMode ? 'scale-110' : ''
                   }`}
                 />
                 <span
@@ -469,7 +469,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 <span
                   className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full tabular-nums ${
                     signatureMode
-                      ? 'bg-white/15 text-[#FFB963]'
+                      ? 'bg-white/15 text-white'
                       : 'bg-stone-100 text-stone-600'
                   }`}
                 >
@@ -513,7 +513,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 onChange={(e) => setStatusFilter(e.target.value as 'all' | 'rentable' | ArtworkStatus)}
                 className={`w-full min-w-0 border px-2 sm:px-2.5 py-2 sm:py-1.5 text-[11px] sm:text-xs focus:outline-none transition-colors ${
                   signatureMode
-                    ? 'border-white/25 bg-black text-white focus:border-[#FFB963]'
+                    ? 'border-white/25 bg-black text-white focus:border-white/70'
                     : 'border-stone-300 bg-white text-stone-900 focus:border-[#1E3A8A]'
                 }`}
               >
@@ -532,7 +532,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 onChange={(e) => setSizeFilter(e.target.value as 'all' | 'small' | 'medium' | 'large')}
                 className={`w-full min-w-0 border px-2 sm:px-2.5 py-2 sm:py-1.5 text-[11px] sm:text-xs focus:outline-none transition-colors ${
                   signatureMode
-                    ? 'border-white/25 bg-black text-white focus:border-[#FFB963]'
+                    ? 'border-white/25 bg-black text-white focus:border-white/70'
                     : 'border-stone-300 bg-white text-stone-900 focus:border-[#1E3A8A]'
                 }`}
               >
@@ -548,7 +548,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 onChange={(e) => setPriceFilter(e.target.value as 'all' | 'under15' | '15to30' | 'over30')}
                 className={`col-span-2 sm:col-span-1 w-full min-w-0 border px-2 sm:px-2.5 py-2 sm:py-1.5 text-[11px] sm:text-xs focus:outline-none transition-colors ${
                   signatureMode
-                    ? 'border-white/25 bg-black text-white focus:border-[#FFB963]'
+                    ? 'border-white/25 bg-black text-white focus:border-white/70'
                     : 'border-stone-300 bg-white text-stone-900 focus:border-[#1E3A8A]'
                 }`}
               >
@@ -580,24 +580,6 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             {filteredArtworks.length} items
           </span>
         </div>
-
-        {signatureMode && (
-          <div className="border border-white/15 bg-black px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-            <p className="text-stone-300">
-              <strong className="text-[#FFB963] uppercase tracking-wider mr-2">
-                Signature Series
-              </strong>
-              Showing works crafted in soullmongallery&apos;s signature style palette.
-            </p>
-            <button
-              type="button"
-              onClick={() => setSignatureMode(false)}
-              className="text-[#FFB963] hover:text-white font-semibold uppercase tracking-wider text-[11px] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              View Open Palette →
-            </button>
-          </div>
-        )}
 
         {/* Tokopedia-style 2-Column Mobile / Multi-Column Desktop Product Grid */}
         {filteredArtworks.length === 0 ? (
@@ -679,7 +661,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                   onClick={() => onSelectArtwork(art)}
                   className={`border rounded-lg sm:rounded-sm overflow-hidden cursor-pointer group hover:-translate-y-0.5 transition-all flex flex-col justify-between ${
                     signatureMode
-                      ? 'bg-black border-white/15 hover:border-[#FFB963] hover:shadow-[0_12px_30px_rgba(255,185,99,0.14)]'
+                      ? 'bg-black border-white/15 hover:border-white/50'
                       : 'bg-white border-stone-200 hover:shadow-md'
                   }`}
                 >
@@ -712,7 +694,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                       <h3
                         className={`font-serif-display uppercase text-xs sm:text-sm font-semibold transition-colors line-clamp-2 leading-snug min-h-[2rem] sm:min-h-[2.35rem] ${
                           signatureMode
-                            ? 'text-white group-hover:text-[#FDE047]'
+                            ? 'text-white group-hover:text-[#FFB963]'
                             : 'text-stone-900 group-hover:text-[#1E3A8A]'
                         }`}
                       >
@@ -721,7 +703,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
                       <p
                         className={`font-sans tabular-nums text-sm sm:text-base font-bold leading-tight ${
-                          signatureMode ? 'text-[#FDE047]' : 'text-stone-900'
+                          signatureMode ? 'text-[#FFB963]' : 'text-stone-900'
                         }`}
                       >
                         {art.saleMode === 'rent' && art.rental?.enabled
@@ -797,10 +779,10 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                         className={`w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded sm:rounded-none border text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                           inCart
                             ? signatureMode
-                              ? 'border-[#FDE047] bg-[#FDE047]/15 text-[#FDE047]'
+                              ? 'border-white/50 bg-white/10 text-[#FFB963]'
                               : 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
                             : signatureMode
-                              ? 'border-white/25 text-white hover:border-[#FDE047] hover:bg-white/10'
+                              ? 'border-white/25 text-white hover:border-white/60 hover:bg-white/10'
                               : 'border-stone-300 text-stone-800 hover:border-[#1C1917] hover:bg-stone-50'
                         }`}
                       >

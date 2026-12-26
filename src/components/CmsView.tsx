@@ -2653,47 +2653,49 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               </select>
                             </td>
                             <td className="py-3 px-4 text-center">
-                              <button
-                                type="button"
-                                aria-label={`Toggle featured ${art.title}`}
-                                onClick={async () => {
-                                  setCmsError('');
-                                  try {
-                                    const res = await api.adminToggleArtworkFeatured(art.id);
-                                    notifyAction(
-                                      res.artwork.featured
-                                        ? `"${art.title}" starred — added to Hero Featured slides.`
-                                        : `"${art.title}" unstarred — removed from Hero Featured slides.`
-                                    );
-                                  } catch (err) {
-                                    setCmsError(
-                                      err instanceof Error
-                                        ? err.message
-                                        : 'Failed to update featured status.'
-                                    );
-                                  }
-                                }}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 border text-[11px] font-medium transition-colors ${
-                                  art.featured
-                                    ? 'border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                                    : 'border-stone-200 bg-white text-stone-500 hover:border-stone-400 hover:text-stone-900'
-                                }`}
-                              >
-                                <Star
-                                  className={`w-3.5 h-3.5 ${
-                                    art.featured ? 'fill-amber-500 text-amber-500' : ''
+                              <div className="inline-flex flex-col items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  aria-label={`Toggle featured ${art.title}`}
+                                  onClick={async () => {
+                                    setCmsError('');
+                                    try {
+                                      const res = await api.adminToggleArtworkFeatured(art.id);
+                                      notifyAction(
+                                        res.artwork.featured
+                                          ? `"${art.title}" starred — added to Hero Featured slides.`
+                                          : `"${art.title}" unstarred — removed from Hero Featured slides.`
+                                      );
+                                    } catch (err) {
+                                      setCmsError(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Failed to update featured status.'
+                                      );
+                                    }
+                                  }}
+                                  className={`w-[92px] inline-flex items-center justify-center gap-1 px-2.5 py-1 border text-[11px] font-medium transition-colors ${
+                                    art.featured
+                                      ? 'border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                      : 'border-stone-200 bg-white text-stone-500 hover:border-stone-400 hover:text-stone-900'
                                   }`}
-                                />
-                                {art.featured ? 'Featured' : 'Set'}
-                              </button>
-                              {art.signatureStyle && (
-                                <span
-                                  title="Signature Style (shown when Signature toggle is ON)"
-                                  className="ml-1.5 inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-white border border-transparent soullmon-mode-badge"
                                 >
-                                  Signature
-                                </span>
-                              )}
+                                  <Star
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      art.featured ? 'fill-amber-500 text-amber-500' : ''
+                                    }`}
+                                  />
+                                  {art.featured ? 'Featured' : 'Set'}
+                                </button>
+                                {art.signatureStyle && (
+                                  <span
+                                    title="Signature Style (shown when Signature toggle is ON)"
+                                    className="w-[92px] inline-flex items-center justify-center px-2.5 py-1 border border-[#1E3A8A]/40 bg-blue-50 text-[#1E3A8A] text-[11px] font-medium"
+                                  >
+                                    Signature
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-3">
