@@ -2634,6 +2634,7 @@ app.post('/api/admin/artworks', requireAdmin('catalog'), async (req: Authenticat
     previewSettings: sanitizePreviewSettings(body.previewSettings),
     rental: sanitizeRentalConfig(body.rental),
     featured: Boolean(body.featured),
+    signatureStyle: Boolean(body.signatureStyle),
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -2733,6 +2734,9 @@ app.put('/api/admin/artworks/:id', requireAdmin('catalog'), async (req: Authenti
     if (nextFeatured !== prevFeatured) {
       clearLegacyHeroFeaturedOverride(db);
     }
+  }
+  if (body.signatureStyle !== undefined) {
+    artwork.signatureStyle = Boolean(body.signatureStyle);
   }
   if (body.weightKg !== undefined) artwork.weightKg = Math.max(0.1, Number(body.weightKg) || 1);
   if (body.widthCm || body.heightCm || body.depthCm) {

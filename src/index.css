@@ -67,6 +67,53 @@
   animation: soullmonScrollShimmer 4s ease-in-out infinite;
 }
 
+.soullmon-mode-bg {
+  background: #000000;
+}
+
+.soullmon-mode-text-gradient {
+  background-image: var(--soullmon-gradient);
+  background-size: 220% 100%;
+  background-position: 0% 50%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.soullmon-mode-track-on {
+  background-image: var(--soullmon-gradient);
+  background-size: 220% 100%;
+  background-position: 0% 50%;
+  transition: background-position 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.group:hover .soullmon-mode-track-on,
+.soullmon-mode-track-on:hover {
+  background-position: 100% 50%;
+}
+
+.soullmon-mode-orb {
+  background-image: var(--soullmon-gradient);
+  background-size: 220% 100%;
+  background-position: 0% 50%;
+  transition: background-position 0.5s cubic-bezier(0.22, 1, 0.36, 1), transform 0.2s ease;
+}
+
+.group:hover .soullmon-mode-orb {
+  background-position: 100% 50%;
+}
+
+.soullmon-mode-badge {
+  background-image: var(--soullmon-gradient);
+  background-size: 220% 100%;
+  background-position: 0% 50%;
+  transition: background-position 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.soullmon-mode-badge:hover {
+  background-position: 100% 50%;
+}
+
 @media print {
   body {
     background: #ffffff !important;

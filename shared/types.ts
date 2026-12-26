@@ -99,6 +99,7 @@ export interface Artwork {
   previewSettings?: ArtworkPreviewSettings;
   rental?: ArtworkRentalConfig;
   featured: boolean;
+  signatureStyle?: boolean;
   createdAt: string;
   updatedAt: string;
 }

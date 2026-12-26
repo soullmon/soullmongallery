@@ -135,6 +135,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
       allowFrameSelection: true,
     } as ArtworkPreviewSettings,
     featured: false,
+    signatureStyle: false,
     rental: {
       enabled: false,
       dailyRateIdr: 350000,
@@ -388,6 +389,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
         allowFrameSelection: ps?.allowFrameSelection ?? true,
       },
       featured: art.featured,
+      signatureStyle: Boolean(art.signatureStyle),
       rental: {
         enabled: Boolean(art.rental?.enabled),
         dailyRateIdr: art.rental?.dailyRateIdr ?? 350000,
@@ -566,6 +568,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
         previewImageUrl: artForm.previewImageUrl,
         previewSettings: artForm.previewSettings,
         featured: artForm.featured,
+        signatureStyle: artForm.signatureStyle,
         rental: artForm.rental,
       };
       if (editingArtId) {
@@ -2544,14 +2547,30 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                       )}
 
                       <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-stone-200">
-                        <label className="flex items-center gap-2 font-medium text-stone-800 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={artForm.featured}
-                            onChange={(e) => setArtForm({ ...artForm, featured: e.target.checked })}
-                          />
-                          Mark as Featured Work (Homepage & Catalog Highlight)
-                        </label>
+                        <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5">
+                          <label className="flex items-center gap-2 font-medium text-stone-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={artForm.featured}
+                              onChange={(e) => setArtForm({ ...artForm, featured: e.target.checked })}
+                            />
+                            Mark as Featured Work (Homepage & Catalog Highlight)
+                          </label>
+                          <label className="flex items-center gap-2 font-medium text-stone-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={artForm.signatureStyle}
+                              onChange={(e) =>
+                                setArtForm({ ...artForm, signatureStyle: e.target.checked })
+                              }
+                            />
+                            <span
+                              className="w-3 h-3 rounded-full shrink-0 border border-black/10 soullmon-mode-orb"
+                              aria-hidden="true"
+                            />
+                            Signature Style (shown in Signature toggle)
+                          </label>
+                        </div>
                         <button
                           type="submit"
                           className="bg-[#1C1917] text-white px-6 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] transition-colors"
@@ -2667,6 +2686,14 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                                 />
                                 {art.featured ? 'Featured' : 'Set'}
                               </button>
+                              {art.signatureStyle && (
+                                <span
+                                  title="Signature Style (shown when Signature toggle is ON)"
+                                  className="ml-1.5 inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-white border border-transparent soullmon-mode-badge"
+                                >
+                                  Signature
+                                </span>
+                              )}
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-3">
