@@ -2568,7 +2568,7 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                               className="w-3 h-3 rounded-full shrink-0 border border-black/10 soullmon-mode-orb"
                               aria-hidden="true"
                             />
-                            Signature Style (shown in Signature toggle)
+                            VISION Style (shown in VISION toggle)
                           </label>
                         </div>
                         <button
@@ -2689,10 +2689,10 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                                 </button>
                                 {art.signatureStyle && (
                                   <span
-                                    title="Signature Style (shown when Signature toggle is ON)"
+                                    title="VISION Style (shown when VISION toggle is ON)"
                                     className="w-[92px] inline-flex items-center justify-center px-2.5 py-1 border border-[#1E3A8A]/40 bg-blue-50 text-[#1E3A8A] text-[11px] font-medium"
                                   >
-                                    Signature
+                                    VISION
                                   </span>
                                 )}
                               </div>

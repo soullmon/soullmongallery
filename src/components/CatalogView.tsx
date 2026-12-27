@@ -74,15 +74,6 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     return map;
   }, [auctions]);
 
-  const signatureCount = useMemo(
-    () => artworks.filter((a) => Boolean(a.signatureStyle)).length,
-    [artworks]
-  );
-  const openPaletteCount = useMemo(
-    () => artworks.filter((a) => !a.signatureStyle).length,
-    [artworks]
-  );
-
   const filteredArtworks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return artworks.filter((art) => {
@@ -440,12 +431,12 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           {/* Row 2: Signature Mode Toggle + Heading (Left) + 3 Attribute Filters (Right) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 sm:gap-4 items-center">
             <div className="lg:col-span-7 flex flex-wrap items-center justify-between sm:justify-start gap-3 sm:gap-5 min-w-0">
-              {/* Signature Toggle Switch */}
+              {/* VISION Toggle Switch */}
               <button
                 type="button"
                 role="switch"
                 aria-checked={signatureMode}
-                aria-label="Toggle SIGNATURE collection mode"
+                aria-label="Toggle VISION collection mode"
                 onClick={() => setSignatureMode((prev) => !prev)}
                 className={`group inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border transition-all cursor-pointer shrink-0 ${
                   signatureMode
@@ -464,16 +455,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     signatureMode ? 'text-white' : 'text-[#01204E]'
                   }`}
                 >
-                  Signature
-                </span>
-                <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full tabular-nums ${
-                    signatureMode
-                      ? 'bg-white/15 text-white'
-                      : 'bg-stone-100 text-stone-600'
-                  }`}
-                >
-                  {signatureMode ? signatureCount : openPaletteCount}
+                  VISION
                 </span>
                 <span
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
@@ -494,7 +476,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     signatureMode ? 'text-white' : 'text-stone-900'
                   }`}
                 >
-                  {signatureMode ? 'Signature Blue & Yellow' : 'Open Palette Works'}
+                  {signatureMode ? 'VISION' : 'PALETTE'}
                 </h2>
                 <span
                   className={`text-xs whitespace-nowrap shrink-0 tabular-nums ${
@@ -570,7 +552,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               signatureMode ? 'text-white' : 'text-stone-900'
             }`}
           >
-            {signatureMode ? 'Signature Blue & Yellow' : 'Open Palette Works'}
+            {signatureMode ? 'VISION' : 'PALETTE'}
           </h2>
           <span
             className={`text-[11px] tabular-nums shrink-0 ${
@@ -596,12 +578,12 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               }`}
             >
               {signatureMode
-                ? 'No signature blue & yellow artworks published yet'
+                ? 'No VISION artworks published yet'
                 : 'No artworks match your current filters'}
             </p>
             <p className={`text-xs sm:text-sm ${signatureMode ? 'text-blue-100/75' : 'text-stone-500'}`}>
               {signatureMode
-                ? 'Tag artworks as Signature Blue–Yellow Style in CMS Catalog to feature them in this mode.'
+                ? 'Tag artworks as VISION in CMS Catalog to feature them in this mode.'
                 : 'Try adjusting the category, size range, or search keywords.'}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
@@ -611,7 +593,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                   onClick={() => setSignatureMode(false)}
                   className="btn-soullmon-gradient px-4 py-2 text-xs font-semibold uppercase tracking-wider cursor-pointer"
                 >
-                  Switch to Open Palette
+                  Switch to PALETTE
                 </button>
               )}
               <button
@@ -685,7 +667,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                       )}
                       {signatureMode && art.status !== 'sold' && (
                         <span className="absolute top-2 left-2 soullmon-mode-badge text-white px-2 py-0.5 text-[9px] font-semibold uppercase tracking-widest">
-                          Signature
+                          VISION
                         </span>
                       )}
                     </div>
