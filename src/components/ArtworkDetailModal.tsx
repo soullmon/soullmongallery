@@ -27,6 +27,7 @@ import {
   formatDateTime,
   GALLERY_ASSETS,
   getCategoryLabel,
+  getFrameOptions,
   getRoomWalls,
   resolveArtworkPreviewMode,
   resolveWallImageUrl,
@@ -36,6 +37,7 @@ import type {
   Artwork,
   AuthSessionUser,
   DepositRecord,
+  FrameOption,
   SystemSettings,
 } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
@@ -48,13 +50,15 @@ interface ArtworkDetailModalProps {
   user: AuthSessionUser | null;
   myDeposits: DepositRecord[];
   cartIds?: string[];
+  cartFrameSelections?: Record<string, string>;
   onClose: () => void;
   onRequireAuth: () => void;
   onDepositConfirmed: (dep: DepositRecord) => void;
   onAuctionUpdated: (auc: PublicAuction) => void;
-  onOpenDirectCheckout: (artwork: Artwork) => void;
-  onOpenBuyNowCheckout: (artwork: Artwork, auction: PublicAuction) => void;
-  onAddToCart?: (artwork: Artwork) => void;
+  onOpenDirectCheckout: (artwork: Artwork, frameOptionId?: string) => void;
+  onOpenBuyNowCheckout: (artwork: Artwork, auction: PublicAuction, frameOptionId?: string) => void;
+  onAddToCart?: (artwork: Artwork, frameOptionId?: string) => void;
+  onUpdateCartFrame?: (artworkId: string, frameOptionId?: string) => void;
   onOpenCart?: () => void;
   onOpenRentalBooking?: (artwork: Artwork) => void;
 }
@@ -84,6 +88,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
   user,
   myDeposits,
   cartIds = [],
+  cartFrameSelections = {},
   onClose,
   onRequireAuth,
   onDepositConfirmed,
@@ -91,6 +96,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
   onOpenDirectCheckout,
   onOpenBuyNowCheckout,
   onAddToCart,
+  onUpdateCartFrame,
   onOpenCart,
   onOpenRentalBooking,
 }) => {
@@ -123,6 +129,7 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
   const [depositLoading, setDepositLoading] = useState(false);
   const [bidFeedback, setBidFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
+  const [selectedFrameId, setSelectedFrameId] = useState<string>('');
 
   useEffect(() => {
     setViewMode('gallery');
@@ -158,6 +165,18 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
       setSurfaceWidthCm(
         ps?.defaultSurfaceWidthCm || Math.max(120, Math.round(artwork.dimensions.widthCm * 3.5))
       );
+      const availFrames = getFrameOptions(settings);
+      const savedCartFrameId = cartFrameSelections[artwork.id];
+      const matchedSaved = savedCartFrameId
+        ? availFrames.find((f) => f.id === savedCartFrameId)
+        : undefined;
+      if (matchedSaved) {
+        setSelectedFrameId(matchedSaved.id);
+      } else {
+        const defaultUnframed =
+          availFrames.find((f) => f.priceIdr === 0) || availFrames[0];
+        setSelectedFrameId(defaultUnframed?.id || '');
+      }
     }
   }, [artwork?.id]);
 
@@ -236,7 +255,30 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
   const allowCustomUpload = artwork.previewSettings?.allowCustomUpload !== false;
   const allowDimensionControls = artwork.previewSettings?.allowDimensionControls !== false;
   const allowFrameSelection = artwork.previewSettings?.allowFrameSelection !== false;
+  const frameOptions: FrameOption[] = getFrameOptions(settings);
+  const selectedFrame: FrameOption | undefined =
+    frameOptions.find((f) => f.id === selectedFrameId) || frameOptions[0];
+  const selectedFramePrice =
+    allowFrameSelection && selectedFrame ? Math.max(0, selectedFrame.priceIdr) : 0;
   const isInCart = cartIds.includes(artwork.id);
+
+  const handleSelectFrameOption = (opt: FrameOption) => {
+    setSelectedFrameId(opt.id);
+    if (isInCart && onUpdateCartFrame) {
+      onUpdateCartFrame(artwork.id, opt.id);
+    }
+    if (opt.colorHex && /^#[0-9a-fA-F]{6}$/.test(opt.colorHex)) {
+      setFrameEnabled(true);
+      if (frameWidthPx === 0) setFrameWidthPx(6);
+      setFrameColor(opt.colorHex);
+    } else if (
+      opt.id === 'none' ||
+      opt.name.toLowerCase().includes('unframed') ||
+      opt.name.toLowerCase().includes('no frame')
+    ) {
+      setFrameEnabled(false);
+    }
+  };
 
   // Proportional dimensions locked strictly to natural image ratio
   const safeWallWidth = Math.max(120, wallWidthCm || 340);
@@ -1389,10 +1431,16 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                       <div className="pt-2 border-t border-stone-200">
                         <button
                           type="button"
-                          onClick={() => onOpenBuyNowCheckout(artwork, auction)}
+                          onClick={() =>
+                            onOpenBuyNowCheckout(
+                              artwork,
+                              auction,
+                              allowFrameSelection ? selectedFrame?.id : undefined
+                            )
+                          }
                           className="w-full border border-[#1C1917] bg-white text-stone-900 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#1C1917] hover:text-white transition-colors"
                         >
-                          Buy It Now — {formatPrice(auction.buyItNowPrice)}
+                          Buy It Now — {formatPrice(auction.buyItNowPrice + selectedFramePrice)}
                         </button>
                       </div>
                     )}
@@ -1448,22 +1496,91 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
             )}
           </div>
 
+          {/* Frame Add-On Selector (CMS-managed) */}
+          {artwork.status !== 'sold' && allowFrameSelection && frameOptions.length > 0 && (
+            <div className="border-t border-stone-200 pt-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] uppercase tracking-widest text-stone-500 flex items-center gap-1.5">
+                  <Frame className="w-3.5 h-3.5 text-stone-700" />
+                  Frame Option
+                </span>
+                {selectedFrame && (
+                  <span className="text-[11px] font-medium text-stone-700 tabular-nums">
+                    {selectedFrame.priceIdr > 0
+                      ? `+ ${formatPrice(selectedFrame.priceIdr)}`
+                      : 'Included'}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
+                {frameOptions.map((opt) => {
+                  const isActive = selectedFrame?.id === opt.id;
+                  const hasColor = Boolean(opt.colorHex && /^#[0-9a-fA-F]{6}$/.test(opt.colorHex));
+                  return (
+                    <button
+                      type="button"
+                      key={opt.id}
+                      onClick={() => handleSelectFrameOption(opt)}
+                      className={`w-full px-3 py-2 border text-left flex items-center justify-between gap-2 transition-colors ${
+                        isActive
+                          ? 'border-[#1C1917] bg-[#FBF9F5] text-stone-900'
+                          : 'border-stone-200 bg-white text-stone-700 hover:border-stone-400'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        {hasColor ? (
+                          <span
+                            style={{ backgroundColor: opt.colorHex }}
+                            className="w-4 h-4 shrink-0 border border-black/20"
+                          />
+                        ) : (
+                          <span className="w-4 h-4 shrink-0 border border-dashed border-stone-400 bg-stone-50" />
+                        )}
+                        <span className="min-w-0">
+                          <span className="block text-xs font-medium truncate">
+                            {opt.name}
+                          </span>
+                          {opt.description && (
+                            <span className="block text-[10px] text-stone-500 truncate">
+                              {opt.description}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      <span className="text-[11px] font-semibold tabular-nums shrink-0 text-stone-900">
+                        {opt.priceIdr > 0 ? `+ ${formatPrice(opt.priceIdr)}` : 'Free'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Direct Purchase Footer Action */}
           {artwork.status === 'available' &&
             (artwork.saleMode === 'direct' || artwork.saleMode === 'both') && (
               <div className="border-t border-stone-200 pt-4 space-y-2.5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-[11px] uppercase tracking-widest text-stone-500">
-                    Direct Purchase Price
-                    {(artwork.stockQuantity ?? 1) > 1 && (
-                      <span className="ml-2 font-semibold text-[#1E3A8A] normal-case tracking-normal tabular-nums">
-                        · {artwork.stockQuantity} pcs available
-                      </span>
-                    )}
-                  </span>
-                  <span className="font-sans tabular-nums text-xl font-semibold text-stone-900">
-                    {formatPrice(artwork.priceIdr)}
-                  </span>
+                <div className="space-y-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[11px] uppercase tracking-widest text-stone-500">
+                      {selectedFramePrice > 0 ? 'Total Price (Incl. Frame)' : 'Direct Purchase Price'}
+                      {(artwork.stockQuantity ?? 1) > 1 && (
+                        <span className="ml-2 font-semibold text-[#1E3A8A] normal-case tracking-normal tabular-nums">
+                          · {artwork.stockQuantity} pcs available
+                        </span>
+                      )}
+                    </span>
+                    <span className="font-sans tabular-nums text-xl font-semibold text-stone-900">
+                      {formatPrice(artwork.priceIdr + selectedFramePrice)}
+                    </span>
+                  </div>
+                  {selectedFramePrice > 0 && (
+                    <p className="text-[11px] text-stone-500 text-right tabular-nums">
+                      Artwork {formatPrice(artwork.priceIdr)} + {selectedFrame?.name}{' '}
+                      {formatPrice(selectedFramePrice)}
+                    </p>
+                  )}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {onAddToCart && (
@@ -1471,10 +1588,16 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                       type="button"
                       onClick={() => {
                         if (isInCart && onOpenCart) {
+                          if (onUpdateCartFrame && allowFrameSelection && selectedFrame?.id) {
+                            onUpdateCartFrame(artwork.id, selectedFrame.id);
+                          }
                           onClose();
                           onOpenCart();
                         } else {
-                          onAddToCart(artwork);
+                          onAddToCart(
+                            artwork,
+                            allowFrameSelection ? selectedFrame?.id : undefined
+                          );
                         }
                       }}
                       className={`inline-flex items-center justify-center gap-2 border py-3 text-xs font-semibold uppercase tracking-wider transition-colors ${
@@ -1489,7 +1612,12 @@ export const ArtworkDetailModal: React.FC<ArtworkDetailModalProps> = ({
                   )}
                   <button
                     type="button"
-                    onClick={() => onOpenDirectCheckout(artwork)}
+                    onClick={() =>
+                      onOpenDirectCheckout(
+                        artwork,
+                        allowFrameSelection ? selectedFrame?.id : undefined
+                      )
+                    }
                     className={`bg-[#1C1917] text-white py-3 text-xs font-semibold uppercase tracking-wider hover:bg-[#1E3A8A] transition-colors ${
                       !onAddToCart ? 'sm:col-span-2' : ''
                     }`}

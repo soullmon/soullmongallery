@@ -7,6 +7,7 @@ import type {
   AuditLog,
   Order,
   RentalStatus,
+  SelectedFrameInfo,
   ShippingMethod,
   ShippingQuote,
   SystemSettings,
@@ -595,9 +596,10 @@ export function buyItNowAtomic(params: {
     pickupSlot?: string;
   };
   paymentMethod: string;
+  selectedFrame?: SelectedFrameInfo;
   broadcast: SseBroadcaster;
 }): Promise<{ order: Order; auction: AuctionSession }> {
-  const { auctionId, buyer, shippingInput, paymentMethod, broadcast } = params;
+  const { auctionId, buyer, shippingInput, paymentMethod, selectedFrame, broadcast } = params;
 
   return withAuctionLock(auctionId, async () => {
     const db = loadDb();
@@ -638,12 +640,13 @@ export function buyItNowAtomic(params: {
       }
     }
 
+    const framePrice = selectedFrame ? Math.max(0, Math.round(selectedFrame.priceIdr)) : 0;
     const quote = calculateShippingQuote(artwork, db.settings, {
       method: shippingInput.method,
       destinationCity: shippingInput.destinationCity,
       woodenCrateSelected: shippingInput.woodenCrateSelected,
       insuranceSelected: shippingInput.insuranceSelected,
-      declaredValue: binPrice,
+      declaredValue: binPrice + framePrice,
     });
 
     const order: Order = {
@@ -659,6 +662,8 @@ export function buyItNowAtomic(params: {
       buyerEmail: buyer.email,
       buyerPhone: buyer.phone || '-',
       itemPrice: binPrice,
+      selectedFrame: selectedFrame ? { ...selectedFrame, priceIdr: framePrice } : undefined,
+      framePrice: framePrice > 0 ? framePrice : 0,
       depositApplied,
       shippingMethod: shippingInput.method,
       shippingDetails: {
@@ -678,7 +683,7 @@ export function buyItNowAtomic(params: {
         pickupDate: shippingInput.pickupDate,
         pickupSlot: shippingInput.pickupSlot,
       },
-      totalAmount: Math.max(0, binPrice - depositApplied + quote.totalShippingCost),
+      totalAmount: Math.max(0, binPrice + framePrice - depositApplied + quote.totalShippingCost),
       paymentStatus: 'pending',
       fulfillmentStatus: 'awaiting_payment',
       paymentMethod: paymentMethod || 'va_bca',

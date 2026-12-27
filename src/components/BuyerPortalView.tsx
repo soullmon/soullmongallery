@@ -305,6 +305,14 @@ export const BuyerPortalView: React.FC<BuyerPortalViewProps> = ({
                             <h3 className="font-serif-display uppercase text-lg sm:text-xl font-semibold text-stone-900 mt-0.5">
                               {order.artworkTitle}
                             </h3>
+                            {order.selectedFrame && (
+                              <p className="text-xs text-stone-600 mt-0.5 tabular-nums">
+                                Frame: {order.selectedFrame.name}
+                                {(order.framePrice || 0) > 0
+                                  ? ` (+${formatPrice(order.framePrice || 0)})`
+                                  : ' (Included)'}
+                              </p>
+                            )}
                           </div>
                           <div className="sm:text-right shrink-0 tabular-nums">
                             <p className="font-sans text-base sm:text-lg font-semibold text-stone-900">

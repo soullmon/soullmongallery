@@ -11,6 +11,7 @@ import type {
   AuditLog,
   DepositRecord,
   EditorialContent,
+  FrameOption,
   GalleryCategory,
   GalleryEvent,
   NewsletterSubscriber,
@@ -68,6 +69,49 @@ export const DEFAULT_ROOM_WALLS: RoomWallPreset[] = [
     defaultX: 48,
     defaultY: 31,
     defaultWidthCm: 360,
+  },
+];
+
+export const DEFAULT_FRAME_OPTIONS: FrameOption[] = [
+  {
+    id: 'none',
+    name: 'No Frame (Unframed)',
+    colorHex: '',
+    priceIdr: 0,
+    description: 'Artwork delivered unframed',
+    enabled: true,
+  },
+  {
+    id: 'walnut',
+    name: 'Dark Walnut Frame',
+    colorHex: '#3A2618',
+    priceIdr: 500000,
+    description: 'Solid dark walnut wood profile',
+    enabled: true,
+  },
+  {
+    id: 'oak',
+    name: 'Natural Oak Frame',
+    colorHex: '#C8A97E',
+    priceIdr: 500000,
+    description: 'Warm natural oak wood profile',
+    enabled: true,
+  },
+  {
+    id: 'black',
+    name: 'Matte Black Frame',
+    colorHex: '#1C1917',
+    priceIdr: 450000,
+    description: 'Sleek gallery matte black finish',
+    enabled: true,
+  },
+  {
+    id: 'gold',
+    name: 'Antique Gold Frame',
+    colorHex: '#B69145',
+    priceIdr: 750000,
+    description: 'Brushed antique gold finish',
+    enabled: true,
   },
 ];
 
@@ -442,6 +486,7 @@ function createSeedDatabase(): GalleryDatabase {
     categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
     categoryPreviewModes: { ...DEFAULT_CATEGORY_PREVIEW_MODES },
     roomWalls: DEFAULT_ROOM_WALLS.map((w) => ({ ...w })),
+    frameOptions: DEFAULT_FRAME_OPTIONS.map((f) => ({ ...f })),
   };
 
   const notifications: UserNotification[] = [];
@@ -657,6 +702,12 @@ function migrateIndonesianSeedToEnglish(db: GalleryDatabase): boolean {
         art.previewSettings.defaultWallPreset = 'museum';
       }
     }
+    changed = true;
+  }
+
+  // 8b. Seed default frameOptions if not yet configured
+  if (!Array.isArray(db.settings.frameOptions)) {
+    db.settings.frameOptions = DEFAULT_FRAME_OPTIONS.map((f) => ({ ...f }));
     changed = true;
   }
 

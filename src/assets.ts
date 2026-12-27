@@ -1,5 +1,6 @@
 import type {
   Artwork,
+  FrameOption,
   GalleryCategory,
   ResolvedPreviewMode,
   RoomWallPreset,
@@ -104,6 +105,59 @@ export function getRoomWalls(settings?: SystemSettings | null): RoomWallPreset[]
     return settings.roomWalls;
   }
   return DEFAULT_ROOM_WALLS;
+}
+
+export const DEFAULT_FRAME_OPTIONS: FrameOption[] = [
+  {
+    id: 'none',
+    name: 'No Frame (Unframed)',
+    colorHex: '',
+    priceIdr: 0,
+    description: 'Artwork delivered unframed',
+    enabled: true,
+  },
+  {
+    id: 'walnut',
+    name: 'Dark Walnut Frame',
+    colorHex: '#3A2618',
+    priceIdr: 500000,
+    description: 'Solid dark walnut wood profile',
+    enabled: true,
+  },
+  {
+    id: 'oak',
+    name: 'Natural Oak Frame',
+    colorHex: '#C8A97E',
+    priceIdr: 500000,
+    description: 'Warm natural oak wood profile',
+    enabled: true,
+  },
+  {
+    id: 'black',
+    name: 'Matte Black Frame',
+    colorHex: '#1C1917',
+    priceIdr: 450000,
+    description: 'Sleek gallery matte black finish',
+    enabled: true,
+  },
+  {
+    id: 'gold',
+    name: 'Antique Gold Frame',
+    colorHex: '#B69145',
+    priceIdr: 750000,
+    description: 'Brushed antique gold finish',
+    enabled: true,
+  },
+];
+
+export function getFrameOptions(
+  settings?: SystemSettings | null,
+  includeDisabled = false
+): FrameOption[] {
+  const list = Array.isArray(settings?.frameOptions)
+    ? settings.frameOptions
+    : DEFAULT_FRAME_OPTIONS;
+  return includeDisabled ? list : list.filter((f) => f.enabled);
 }
 
 export function resolveArtworkPreviewMode(

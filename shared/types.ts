@@ -194,6 +194,8 @@ export interface Order {
   buyerEmail: string;
   buyerPhone: string;
   itemPrice: number;
+  selectedFrame?: SelectedFrameInfo;
+  framePrice?: number;
   depositApplied: number;
   shippingMethod: ShippingMethod;
   shippingDetails: {
@@ -398,6 +400,23 @@ export interface SystemSettings {
   };
   defaultRentalDpPercent?: number;
   socialLinks?: GallerySocialLinks;
+  frameOptions?: FrameOption[];
+}
+
+export interface FrameOption {
+  id: string;
+  name: string;
+  colorHex?: string;
+  priceIdr: number;
+  description?: string;
+  enabled: boolean;
+}
+
+export interface SelectedFrameInfo {
+  id: string;
+  name: string;
+  colorHex?: string;
+  priceIdr: number;
 }
 
 export interface GallerySocialLinks {

@@ -1,14 +1,17 @@
 import React from 'react';
 import { X, ShoppingBag, Trash2, ArrowRight, ShieldCheck } from 'lucide-react';
-import { getCategoryLabel } from '../assets';
+import { getCategoryLabel, getFrameOptions } from '../assets';
 import { useCurrency } from '../currency';
-import type { Artwork, AuthSessionUser } from '../../shared/types';
+import type { Artwork, AuthSessionUser, SystemSettings } from '../../shared/types';
 import { ArtworkImage } from './ArtworkImage';
 
 interface CartDrawerModalProps {
   open: boolean;
   onClose: () => void;
   cartArtworks: Artwork[];
+  settings?: SystemSettings | null;
+  frameSelections?: Record<string, string>;
+  onUpdateFrame?: (artworkId: string, frameOptionId?: string) => void;
   unavailableCount: number;
   user: AuthSessionUser | null;
   onRemoveItem: (artworkId: string) => void;
@@ -20,6 +23,9 @@ export const CartDrawerModal: React.FC<CartDrawerModalProps> = ({
   open,
   onClose,
   cartArtworks,
+  settings,
+  frameSelections = {},
+  onUpdateFrame,
   unavailableCount,
   user,
   onRemoveItem,
@@ -29,7 +35,18 @@ export const CartDrawerModal: React.FC<CartDrawerModalProps> = ({
   const { formatPrice } = useCurrency();
   if (!open) return null;
 
-  const subtotal = cartArtworks.reduce((sum, art) => sum + art.priceIdr, 0);
+  const frameOptions = getFrameOptions(settings);
+  const getSelectedFrame = (art: Artwork) => {
+    if (art.previewSettings?.allowFrameSelection === false || frameOptions.length === 0) {
+      return undefined;
+    }
+    const fid = frameSelections[art.id];
+    return fid ? frameOptions.find((f) => f.id === fid) : undefined;
+  };
+  const subtotal = cartArtworks.reduce(
+    (sum, art) => sum + art.priceIdr + (getSelectedFrame(art)?.priceIdr || 0),
+    0
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/55">
@@ -80,7 +97,12 @@ export const CartDrawerModal: React.FC<CartDrawerModalProps> = ({
             </div>
           ) : (
             <div className="divide-y divide-stone-200 border-t border-b border-stone-200">
-              {cartArtworks.map((art) => (
+              {cartArtworks.map((art) => {
+                const selectedFrame = getSelectedFrame(art);
+                const allowFrame =
+                  art.previewSettings?.allowFrameSelection !== false && frameOptions.length > 0;
+                const lineTotal = art.priceIdr + (selectedFrame?.priceIdr || 0);
+                return (
                 <div key={art.id} className="py-4 flex gap-4">
                   <button
                     type="button"
@@ -92,7 +114,7 @@ export const CartDrawerModal: React.FC<CartDrawerModalProps> = ({
                   >
                     <ArtworkImage src={art.images[0]} alt={art.title} />
                   </button>
-                  <div className="flex-1 min-w-0 flex flex-col justify-between">
+                  <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
                     <div>
                       <p className="text-[11px] text-stone-500 tabular-nums">
                         {art.accessionNumber} · {getCategoryLabel(art.category)}
@@ -108,11 +130,38 @@ export const CartDrawerModal: React.FC<CartDrawerModalProps> = ({
                         {art.title}
                       </button>
                       <p className="text-xs text-stone-500">{art.dimensions.label}</p>
+                      {allowFrame && onUpdateFrame && (
+                        <div className="mt-1.5">
+                          <select
+                            aria-label={`Frame option for ${art.title}`}
+                            value={selectedFrame?.id || ''}
+                            onChange={(e) => onUpdateFrame(art.id, e.target.value || undefined)}
+                            className="w-full border border-stone-200 bg-[#FBF9F5] px-2 py-1 text-[11px] text-stone-800 focus:outline-none focus:border-[#1E3A8A]"
+                          >
+                            {!frameOptions.some((f) => f.priceIdr === 0) && (
+                              <option value="">No Frame (Free)</option>
+                            )}
+                            {frameOptions.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.name}
+                                {opt.priceIdr > 0 ? ` (+${formatPrice(opt.priceIdr)})` : ' (Free)'}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                     </div>
-                    <div className="flex items-center justify-between pt-2">
-                      <span className="text-sm font-semibold text-stone-900 tabular-nums">
-                        {formatPrice(art.priceIdr)}
-                      </span>
+                    <div className="flex items-center justify-between pt-1">
+                      <div>
+                        <span className="text-sm font-semibold text-stone-900 tabular-nums">
+                          {formatPrice(lineTotal)}
+                        </span>
+                        {selectedFrame && selectedFrame.priceIdr > 0 && (
+                          <span className="block text-[10px] text-stone-500 tabular-nums">
+                            Incl. {selectedFrame.name}
+                          </span>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() => onRemoveItem(art.id)}
@@ -124,7 +173,8 @@ export const CartDrawerModal: React.FC<CartDrawerModalProps> = ({
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

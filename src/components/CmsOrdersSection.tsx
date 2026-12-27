@@ -289,6 +289,7 @@ export const CmsOrdersSection: React.FC<CmsOrdersSectionProps> = ({
                     </p>
                     <p className="text-[11px] text-stone-500 tabular-nums truncate">
                       {ord.orderCode} · {ord.type === 'auction_win' ? 'Auction' : 'Direct Buy'}
+                      {ord.selectedFrame ? ` · Frame: ${ord.selectedFrame.name}` : ''}
                       {ord.proofUrl ? ' · Proof uploaded' : ''}
                     </p>
                   </div>

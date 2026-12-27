@@ -15,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { api } from '../api';
+import { getFrameOptions } from '../assets';
 import { useCurrency } from '../currency';
 import type {
   Artwork,
@@ -81,9 +82,20 @@ async function downloadInvoicePdf(params: {
     doc.text(order.artworkTitle.slice(0, 48), 22, y);
     doc.text(formatPrice(order.itemPrice), 188, y, { align: 'right' });
     y += 6;
+    if (order.selectedFrame && (order.framePrice || 0) > 0) {
+      doc.setFontSize(9);
+      doc.text(`+ Frame: ${order.selectedFrame.name}`.slice(0, 56), 24, y);
+      doc.text(formatPrice(order.framePrice || 0), 188, y, { align: 'right' });
+      y += 5;
+      doc.setFontSize(10);
+    }
     doc.setFontSize(8);
     doc.setTextColor(100);
-    doc.text(order.orderCode, 22, y);
+    doc.text(
+      order.selectedFrame ? `${order.orderCode} · ${order.selectedFrame.name}` : order.orderCode,
+      22,
+      y
+    );
     doc.setTextColor(28);
     doc.setFontSize(10);
     y += 8;
@@ -135,6 +147,8 @@ interface CheckoutModalProps {
   onClose: () => void;
   artwork: Artwork | null;
   cartArtworks?: Artwork[];
+  initialFrameOptionId?: string;
+  initialFrameSelections?: Record<string, string>;
   mode: 'direct' | 'buy_now' | 'settle_order' | 'cart';
   auctionId?: string;
   buyNowPrice?: number;
@@ -161,6 +175,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   onClose,
   artwork,
   cartArtworks = [],
+  initialFrameOptionId,
+  initialFrameSelections,
   mode,
   auctionId,
   buyNowPrice,
@@ -232,9 +248,37 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     proofError?: string;
   } | null>(null);
   const [copiedBank, setCopiedBank] = useState(false);
+  const [frameDrafts, setFrameDrafts] = useState<Record<string, string>>({});
 
   const activeItems: Artwork[] =
     mode === 'cart' ? cartArtworks : artwork ? [artwork] : [];
+
+  const frameOptions = getFrameOptions(settings);
+  const getSelectedFrameForItem = (item: Artwork) => {
+    if (mode === 'settle_order' && existingOrder?.selectedFrame) {
+      return existingOrder.selectedFrame;
+    }
+    if (item.previewSettings?.allowFrameSelection === false || frameOptions.length === 0) {
+      return undefined;
+    }
+    const fid = frameDrafts[item.id];
+    return fid ? frameOptions.find((f) => f.id === fid) : undefined;
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    if (mode === 'cart') {
+      setFrameDrafts({ ...(initialFrameSelections || {}) });
+    } else if (mode === 'settle_order' && existingOrder?.artworkId) {
+      setFrameDrafts(
+        existingOrder.selectedFrame?.id
+          ? { [existingOrder.artworkId]: existingOrder.selectedFrame.id }
+          : {}
+      );
+    } else if (artwork) {
+      setFrameDrafts(initialFrameOptionId ? { [artwork.id]: initialFrameOptionId } : {});
+    }
+  }, [open, mode, artwork?.id, initialFrameOptionId, initialFrameSelections, existingOrder?.id]);
 
   useEffect(() => {
     if (user) {
@@ -252,14 +296,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     setPaymentStage('full');
     setCopiedBank(false);
     setError('');
+    const frameTotal =
+      mode === 'settle_order'
+        ? existingOrder?.framePrice || 0
+        : activeItems.reduce(
+            (sum, item) => sum + (getSelectedFrameForItem(item)?.priceIdr || 0),
+            0
+          );
     const declaredValue =
-      mode === 'cart'
+      (mode === 'cart'
         ? activeItems.reduce((sum, item) => sum + item.priceIdr, 0)
         : mode === 'buy_now' && buyNowPrice
           ? buyNowPrice
           : existingOrder
             ? existingOrder.itemPrice
-            : activeItems[0].priceIdr;
+            : activeItems[0].priceIdr) + frameTotal;
 
     api
       .calculateShipping({
@@ -285,6 +336,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     destinationCity,
     woodenCrateSelected,
     insuranceSelected,
+    frameDrafts,
   ]);
 
   if (!open || activeItems.length === 0) return null;
@@ -298,9 +350,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         : existingOrder
           ? existingOrder.itemPrice
           : primaryArtwork.priceIdr;
+  const totalFramePrice =
+    mode === 'settle_order'
+      ? existingOrder?.framePrice || 0
+      : activeItems.reduce(
+          (sum, item) => sum + (getSelectedFrameForItem(item)?.priceIdr || 0),
+          0
+        );
   const depositApplied = existingOrder?.depositApplied || 0;
   const shippingCost = quote?.totalShippingCost ?? 0;
-  const grandTotal = Math.max(0, itemPrice - depositApplied + shippingCost);
+  const grandTotal = Math.max(0, itemPrice + totalFramePrice - depositApplied + shippingCost);
 
   const isSelectedGatewayLive =
     paymentMethod === 'wire_transfer' ||
@@ -413,6 +472,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       if (mode === 'cart') {
         const res = await api.createCartOrders({
           artworkIds: activeItems.map((a) => a.id),
+          frameSelections: frameDrafts,
           buyerName,
           buyerEmail,
           buyerPhone,
@@ -444,6 +504,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           buyerEmail,
           buyerPhone,
           paymentMethod,
+          frameOptionId: frameDrafts[primaryArtwork.id] || undefined,
           shipping: shippingPayload,
         });
         const paid = await api.payOrder(created.order.id, {
@@ -465,6 +526,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           buyerEmail,
           buyerPhone,
           paymentMethod,
+          frameOptionId: frameDrafts[primaryArtwork.id] || undefined,
           shipping: shippingPayload,
         });
         const paid = await api.payOrder(created.order.id, {
@@ -1312,27 +1374,59 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </p>
 
                 <div className="space-y-3 border-b border-stone-200 pb-4">
-                  {activeItems.map((item) => (
-                    <div key={item.id} className="flex gap-4 items-center">
-                      <div className="w-16 h-16 shrink-0 overflow-hidden bg-stone-200">
-                        <ArtworkImage src={item.images[0]} alt={item.title} />
+                  {activeItems.map((item) => {
+                    const selectedFrame = getSelectedFrameForItem(item);
+                    const allowEditFrame =
+                      mode !== 'settle_order' &&
+                      item.previewSettings?.allowFrameSelection !== false &&
+                      frameOptions.length > 0;
+                    return (
+                    <div key={item.id} className="space-y-2">
+                      <div className="flex gap-4 items-center">
+                        <div className="w-16 h-16 shrink-0 overflow-hidden bg-stone-200">
+                          <ArtworkImage src={item.images[0]} alt={item.title} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[11px] text-stone-500 tabular-nums">
+                            {item.accessionNumber}
+                          </p>
+                          <h3 className="font-serif-display uppercase text-base font-medium text-stone-900 truncate">
+                            {item.title}
+                          </h3>
+                          <p className="text-xs text-stone-600 truncate">
+                            {item.medium}
+                            {selectedFrame ? ` · ${selectedFrame.name}` : ''}
+                          </p>
+                        </div>
+                        {activeItems.length > 1 && (
+                          <span className="text-xs font-semibold text-stone-900 tabular-nums shrink-0">
+                            {formatPrice(item.priceIdr + (selectedFrame?.priceIdr || 0))}
+                          </span>
+                        )}
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[11px] text-stone-500 tabular-nums">
-                          {item.accessionNumber}
-                        </p>
-                        <h3 className="font-serif-display uppercase text-base font-medium text-stone-900 truncate">
-                          {item.title}
-                        </h3>
-                        <p className="text-xs text-stone-600 truncate">{item.medium}</p>
-                      </div>
-                      {activeItems.length > 1 && (
-                        <span className="text-xs font-semibold text-stone-900 tabular-nums shrink-0">
-                          {formatPrice(item.priceIdr)}
-                        </span>
+                      {allowEditFrame && (
+                        <select
+                          aria-label={`Frame for ${item.title}`}
+                          value={frameDrafts[item.id] || ''}
+                          onChange={(e) =>
+                            setFrameDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
+                          }
+                          className="w-full border border-stone-300 bg-white px-2.5 py-1.5 text-[11px] text-stone-800 focus:outline-none focus:border-[#1E3A8A]"
+                        >
+                          {!frameOptions.some((f) => f.priceIdr === 0) && (
+                            <option value="">No Frame (Free)</option>
+                          )}
+                          {frameOptions.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              Frame: {opt.name}
+                              {opt.priceIdr > 0 ? ` (+${formatPrice(opt.priceIdr)})` : ' (Free)'}
+                            </option>
+                          ))}
+                        </select>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <dl className="space-y-2.5 text-sm">
@@ -1344,6 +1438,19 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       {formatPrice(itemPrice)}
                     </dd>
                   </div>
+                  {totalFramePrice > 0 && (
+                    <div className="flex justify-between">
+                      <dt className="text-stone-600">
+                        Frame Add-On
+                        {activeItems.length === 1 && getSelectedFrameForItem(primaryArtwork)
+                          ? ` (${getSelectedFrameForItem(primaryArtwork)?.name})`
+                          : ''}
+                      </dt>
+                      <dd className="tabular-nums font-medium text-stone-900">
+                        {formatPrice(totalFramePrice)}
+                      </dd>
+                    </div>
+                  )}
                   {depositApplied > 0 && (
                     <div className="flex justify-between text-emerald-700">
                       <dt>Bid Bond Applied</dt>

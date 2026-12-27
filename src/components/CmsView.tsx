@@ -35,6 +35,7 @@ import {
   DEFAULT_CURRENCY_RATES,
   formatDateTime,
   getCategoryLabel,
+  getFrameOptions,
   getGalleryCategories,
   getRoomWalls,
   resolveArtworkPreviewMode,
@@ -52,6 +53,7 @@ import type {
   ArtworkStatus,
   AuthSessionUser,
   EditorialContent,
+  FrameOption,
   Order,
   ProvenanceEntry,
   ResolvedPreviewMode,
@@ -3992,6 +3994,159 @@ export const CmsView: React.FC<CmsViewProps> = ({ onDataMutated }) => {
                         </div>
                       );
                     })}
+                  </div>
+                </div>
+
+                <div className="space-y-3 pt-4 border-t border-stone-200">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="font-semibold text-stone-900 uppercase flex items-center gap-1.5">
+                        <Frame className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                        Frame Options & Pricing (Product Detail)
+                      </p>
+                      <p className="text-[11px] text-stone-500 mt-0.5">
+                        Manage frame types and additional prices shown on every product detail page, cart, checkout, and invoice. Set price to 0 for free/unframed.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const current = getFrameOptions(settingsDraft, true);
+                        const nextOption: FrameOption = {
+                          id: `frame-${Date.now().toString(36)}`,
+                          name: '',
+                          colorHex: '#3A2618',
+                          priceIdr: 0,
+                          description: '',
+                          enabled: true,
+                        };
+                        setSettingsDraft({
+                          ...settingsDraft,
+                          frameOptions: [...current, nextOption],
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 border border-[#1C1917] bg-white px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-stone-900 hover:bg-stone-100"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add Frame Type
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {getFrameOptions(settingsDraft, true).map((frame, idx, list) => {
+                      const updateFrame = (patch: Partial<FrameOption>) => {
+                        const updated = list.map((item, i) =>
+                          i === idx ? { ...item, ...patch } : item
+                        );
+                        setSettingsDraft({
+                          ...settingsDraft,
+                          frameOptions: updated,
+                        });
+                      };
+                      const removeFrame = () => {
+                        setSettingsDraft({
+                          ...settingsDraft,
+                          frameOptions: list.filter((_, i) => i !== idx),
+                        });
+                      };
+                      return (
+                        <div
+                          key={frame.id || idx}
+                          className="border border-stone-200 bg-[#FBF9F5] p-3 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+                        >
+                          <div className="md:col-span-3">
+                            <label className="block text-[11px] text-stone-600 mb-1">
+                              Frame Name
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              placeholder="e.g. Dark Walnut Frame"
+                              value={frame.name}
+                              onChange={(e) => updateFrame({ name: e.target.value })}
+                              className="w-full border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div className="md:col-span-3">
+                            <label className="block text-[11px] text-stone-600 mb-1">
+                              Description (optional)
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="e.g. Solid wood, 4 cm profile"
+                              value={frame.description || ''}
+                              onChange={(e) => updateFrame({ description: e.target.value })}
+                              className="w-full border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                            />
+                          </div>
+                          <div className="md:col-span-2">
+                            <label className="block text-[11px] text-stone-600 mb-1">
+                              Price (IDR)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              step={1000}
+                              value={frame.priceIdr}
+                              onChange={(e) =>
+                                updateFrame({
+                                  priceIdr: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                                })
+                              }
+                              className="w-full border border-stone-300 bg-white px-2.5 py-1.5 text-xs tabular-nums"
+                            />
+                            <span className="block text-[10px] text-stone-500 mt-0.5 tabular-nums">
+                              {frame.priceIdr > 0 ? `+ ${formatPrice(frame.priceIdr)}` : 'Free / Included'}
+                            </span>
+                          </div>
+                          <div className="md:col-span-2">
+                            <label className="block text-[11px] text-stone-600 mb-1">
+                              Swatch Color
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="color"
+                                value={frame.colorHex && /^#[0-9a-fA-F]{6}$/.test(frame.colorHex) ? frame.colorHex : '#3A2618'}
+                                onChange={(e) => updateFrame({ colorHex: e.target.value.toUpperCase() })}
+                                className="w-8 h-7 p-0 border border-stone-300 bg-white cursor-pointer shrink-0"
+                              />
+                              <input
+                                type="text"
+                                placeholder="None"
+                                value={frame.colorHex || ''}
+                                onChange={(e) => updateFrame({ colorHex: e.target.value })}
+                                className="w-full border border-stone-300 bg-white px-2 py-1.5 text-[11px] tabular-nums"
+                              />
+                            </div>
+                          </div>
+                          <div className="md:col-span-2 flex items-center justify-between gap-2 pb-1">
+                            <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={frame.enabled}
+                                onChange={(e) => updateFrame({ enabled: e.target.checked })}
+                                className="accent-[#1E3A8A]"
+                              />
+                              Active
+                            </label>
+                            <button
+                              type="button"
+                              onClick={removeFrame}
+                              title="Remove frame option"
+                              aria-label={`Remove ${frame.name || 'frame option'}`}
+                              className="p-1.5 text-stone-400 hover:text-red-700 transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {getFrameOptions(settingsDraft, true).length === 0 && (
+                      <p className="text-[11px] text-stone-500 border border-dashed border-stone-300 p-3 text-center">
+                        No frame options configured. Click &ldquo;Add Frame Type&rdquo; to offer framing on product detail pages.
+                      </p>
+                    )}
                   </div>
                 </div>
 

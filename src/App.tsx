@@ -190,6 +190,15 @@ export const App: React.FC = () => {
       return [];
     }
   });
+  const [cartFrameSelections, setCartFrameSelections] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem('soullmon_cart_frames');
+      const parsed = saved ? JSON.parse(saved) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [waOpen, setWaOpen] = useState(false);
   const [unavailableCartRemovedCount, setUnavailableCartRemovedCount] = useState(0);
@@ -202,6 +211,8 @@ export const App: React.FC = () => {
     mode: 'direct' | 'buy_now' | 'settle_order' | 'cart';
     artwork: Artwork | null;
     cartArtworks?: Artwork[];
+    frameOptionId?: string;
+    frameSelections?: Record<string, string>;
     auctionId?: string;
     buyNowPrice?: number;
     existingOrder?: Order | null;
@@ -434,10 +445,33 @@ export const App: React.FC = () => {
       );
   }, [bootstrap?.artworks, cartIds]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem('soullmon_cart_frames', JSON.stringify(cartFrameSelections));
+    } catch {
+      // ignore storage errors
+    }
+  }, [cartFrameSelections]);
+
+  const handleUpdateCartFrame = useCallback((artworkId: string, frameOptionId?: string) => {
+    setCartFrameSelections((prev) => {
+      const next = { ...prev };
+      if (frameOptionId) {
+        next[artworkId] = frameOptionId;
+      } else {
+        delete next[artworkId];
+      }
+      return next;
+    });
+  }, []);
+
   const handleAddToCart = useCallback(
-    (art: Artwork) => {
+    (art: Artwork, frameOptionId?: string) => {
       if (art.status !== 'available' || art.saleMode === 'auction' || art.saleMode === 'rent') {
         return;
+      }
+      if (frameOptionId !== undefined) {
+        handleUpdateCartFrame(art.id, frameOptionId);
       }
       if (cartIds.includes(art.id)) {
         setCartDrawerOpen(true);
@@ -445,11 +479,17 @@ export const App: React.FC = () => {
       }
       setCartIds((prev) => [...prev, art.id]);
     },
-    [cartIds]
+    [cartIds, handleUpdateCartFrame]
   );
 
   const handleRemoveFromCart = useCallback((artworkId: string) => {
     setCartIds((prev) => prev.filter((id) => id !== artworkId));
+    setCartFrameSelections((prev) => {
+      if (!(artworkId in prev)) return prev;
+      const next = { ...prev };
+      delete next[artworkId];
+      return next;
+    });
   }, []);
 
   const handleProceedCartCheckout = useCallback(() => {
@@ -466,8 +506,9 @@ export const App: React.FC = () => {
       mode: 'cart',
       artwork: cartArtworks[0],
       cartArtworks,
+      frameSelections: cartFrameSelections,
     });
-  }, [buyerUser, cartArtworks]);
+  }, [buyerUser, cartArtworks, cartFrameSelections]);
 
   const selectedArtwork =
     bootstrap?.artworks.find((a) => a.id === selectedArtworkId) || null;
@@ -999,6 +1040,7 @@ export const App: React.FC = () => {
         user={buyerUser}
         myDeposits={myDeposits}
         cartIds={cartIds}
+        cartFrameSelections={cartFrameSelections}
         onClose={() => setSelectedArtworkId(null)}
         onRequireAuth={() => {
           setPendingCartCheckout(false);
@@ -1021,25 +1063,28 @@ export const App: React.FC = () => {
               : prev
           );
         }}
-        onOpenDirectCheckout={(art) => {
+        onOpenDirectCheckout={(art, frameOptionId) => {
           setSelectedArtworkId(null);
           setCheckoutState({
             open: true,
             mode: 'direct',
             artwork: art,
+            frameOptionId,
           });
         }}
-        onOpenBuyNowCheckout={(art, auc) => {
+        onOpenBuyNowCheckout={(art, auc, frameOptionId) => {
           setSelectedArtworkId(null);
           setCheckoutState({
             open: true,
             mode: 'buy_now',
             artwork: art,
+            frameOptionId,
             auctionId: auc.id,
             buyNowPrice: auc.buyItNowPrice || art.priceIdr,
           });
         }}
         onAddToCart={handleAddToCart}
+        onUpdateCartFrame={handleUpdateCartFrame}
         onOpenCart={() => {
           setSelectedArtworkId(null);
           setCartDrawerOpen(true);
@@ -1074,6 +1119,9 @@ export const App: React.FC = () => {
         open={cartDrawerOpen}
         onClose={() => setCartDrawerOpen(false)}
         cartArtworks={cartArtworks}
+        settings={bootstrap?.settings}
+        frameSelections={cartFrameSelections}
+        onUpdateFrame={handleUpdateCartFrame}
         unavailableCount={unavailableCartRemovedCount}
         user={buyerUser}
         onRemoveItem={handleRemoveFromCart}
@@ -1087,6 +1135,8 @@ export const App: React.FC = () => {
           onClose={() => setCheckoutState((s) => ({ ...s, open: false }))}
           artwork={checkoutState.artwork}
           cartArtworks={checkoutState.cartArtworks}
+          initialFrameOptionId={checkoutState.frameOptionId}
+          initialFrameSelections={checkoutState.frameSelections}
           mode={checkoutState.mode}
           auctionId={checkoutState.auctionId}
           buyNowPrice={checkoutState.buyNowPrice}
@@ -1105,6 +1155,11 @@ export const App: React.FC = () => {
           onCompleted={(_order, purchasedIds) => {
             if (purchasedIds && purchasedIds.length > 0) {
               setCartIds((prev) => prev.filter((id) => !purchasedIds.includes(id)));
+              setCartFrameSelections((prev) => {
+                const next = { ...prev };
+                purchasedIds.forEach((id) => delete next[id]);
+                return next;
+              });
             }
             fetchBootstrap();
             fetchBuyerOverview();
@@ -1131,6 +1186,7 @@ export const App: React.FC = () => {
               mode: 'cart',
               artwork: cartArtworks[0],
               cartArtworks,
+              frameSelections: cartFrameSelections,
             });
           } else {
             setPendingCartCheckout(false);

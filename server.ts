@@ -70,9 +70,11 @@ import type {
   ArtworkPreviewSettings,
   ArtworkStatus,
   AuctionSession,
+  FrameOption,
   GalleryCategory,
   GalleryEvent,
   GalleryEventStatus,
+  SelectedFrameInfo,
   Order,
   ProvenanceEntry,
   PublicCollectorEntry,
@@ -1023,6 +1025,23 @@ app.post(
     const paymentMethod = sanitizeText(req.body?.paymentMethod, 40) || 'va_bca';
 
     try {
+      const dbForFrame = loadDb();
+      const frameOptionId = sanitizeText(req.body?.frameOptionId, 60);
+      const selectedFrame = frameOptionId
+        ? (() => {
+            const found = (dbForFrame.settings.frameOptions || []).find(
+              (f) => f.id === frameOptionId && f.enabled
+            );
+            return found
+              ? {
+                  id: found.id,
+                  name: found.name,
+                  colorHex: found.colorHex,
+                  priceIdr: Math.max(0, Math.round(found.priceIdr)),
+                }
+              : undefined;
+          })()
+        : undefined;
       const result = await buyItNowAtomic({
         auctionId: String(req.params.id),
         buyer: {
@@ -1041,6 +1060,7 @@ app.post(
           pickupSlot: sanitizeText(shippingInput.pickupSlot, 40),
         },
         paymentMethod,
+        selectedFrame,
         broadcast: broadcastSse,
       });
       res.json(result);
@@ -1082,12 +1102,26 @@ app.post(
         const shippingMethod: ShippingMethod =
           shipping.method === 'self_pickup' ? 'self_pickup' : 'cargo_volumetric';
 
+        const frameOptionId = sanitizeText(req.body?.frameOptionId, 60);
+        const matchedFrame = frameOptionId
+          ? (db.settings.frameOptions || []).find((f) => f.id === frameOptionId && f.enabled)
+          : undefined;
+        const selectedFrame: SelectedFrameInfo | undefined = matchedFrame
+          ? {
+              id: matchedFrame.id,
+              name: matchedFrame.name,
+              colorHex: matchedFrame.colorHex,
+              priceIdr: Math.max(0, Math.round(matchedFrame.priceIdr)),
+            }
+          : undefined;
+        const framePrice = selectedFrame ? selectedFrame.priceIdr : 0;
+
         const quote = calculateShippingQuote(artwork, db.settings, {
           method: shippingMethod,
           destinationCity: sanitizeText(shipping.destinationCity, 80) || 'Jabodetabek (Greater Jakarta)',
           woodenCrateSelected: Boolean(shipping.woodenCrateSelected),
           insuranceSelected: Boolean(shipping.insuranceSelected),
-          declaredValue: artwork.priceIdr,
+          declaredValue: artwork.priceIdr + framePrice,
         });
 
         const newOrder: Order = {
@@ -1102,6 +1136,8 @@ app.post(
           buyerEmail: sanitizeText(req.body?.buyerEmail, 120) || user.email,
           buyerPhone: sanitizeText(req.body?.buyerPhone, 40) || '-',
           itemPrice: artwork.priceIdr,
+          selectedFrame,
+          framePrice,
           depositApplied: 0,
           shippingMethod,
           shippingDetails: {
@@ -1121,7 +1157,7 @@ app.post(
             pickupDate: sanitizeText(shipping.pickupDate, 40),
             pickupSlot: sanitizeText(shipping.pickupSlot, 40),
           },
-          totalAmount: artwork.priceIdr + quote.totalShippingCost,
+          totalAmount: artwork.priceIdr + framePrice + quote.totalShippingCost,
           paymentStatus: 'pending',
           fulfillmentStatus: 'awaiting_payment',
           paymentMethod: sanitizeText(req.body?.paymentMethod, 40) || 'va_bca',
@@ -1248,16 +1284,35 @@ app.post(
               ? 'external_cargo'
               : 'self_courier';
 
+        const rawFrameSelections =
+          req.body?.frameSelections && typeof req.body.frameSelections === 'object'
+            ? (req.body.frameSelections as Record<string, unknown>)
+            : {};
+
         for (let idx = 0; idx < artworks.length; idx++) {
           const artwork = artworks[idx];
+          const frameOptionId = sanitizeText(rawFrameSelections[artwork.id], 60);
+          const matchedFrame = frameOptionId
+            ? (db.settings.frameOptions || []).find((f) => f.id === frameOptionId && f.enabled)
+            : undefined;
+          const selectedFrame: SelectedFrameInfo | undefined = matchedFrame
+            ? {
+                id: matchedFrame.id,
+                name: matchedFrame.name,
+                colorHex: matchedFrame.colorHex,
+                priceIdr: Math.max(0, Math.round(matchedFrame.priceIdr)),
+              }
+            : undefined;
+          const framePrice = selectedFrame ? selectedFrame.priceIdr : 0;
+
           const itemQuote = calculateShippingQuote(artwork, db.settings, {
             method: shippingMethod,
             destinationCity,
             woodenCrateSelected: Boolean(shipping.woodenCrateSelected),
             insuranceSelected: Boolean(shipping.insuranceSelected),
-            declaredValue: artwork.priceIdr,
+            declaredValue: artwork.priceIdr + framePrice,
           });
-          const itemTotal = artwork.priceIdr + itemQuote.totalShippingCost;
+          const itemTotal = artwork.priceIdr + framePrice + itemQuote.totalShippingCost;
 
           const newOrder: Order = {
             id: `ord-${crypto.randomBytes(4).toString('hex')}`,
@@ -1271,6 +1326,8 @@ app.post(
             buyerEmail,
             buyerPhone,
             itemPrice: artwork.priceIdr,
+            selectedFrame,
+            framePrice,
             depositApplied: 0,
             shippingMethod,
             shippingMode,
@@ -1436,6 +1493,26 @@ app.post(
       return;
     }
 
+    // Allow updating frame option while order is still pending
+    if (order.paymentStatus === 'pending' && req.body?.frameOptionId !== undefined) {
+      const fid = sanitizeText(req.body.frameOptionId, 60);
+      if (!fid) {
+        order.selectedFrame = undefined;
+        order.framePrice = 0;
+      } else {
+        const matched = (db.settings.frameOptions || []).find((f) => f.id === fid && f.enabled);
+        if (matched) {
+          order.selectedFrame = {
+            id: matched.id,
+            name: matched.name,
+            colorHex: matched.colorHex,
+            priceIdr: Math.max(0, Math.round(matched.priceIdr)),
+          };
+          order.framePrice = order.selectedFrame.priceIdr;
+        }
+      }
+    }
+
     // Allow updating shipping options before settling payment (e.g. auction winners)
     if (req.body?.shipping) {
       const artwork = db.artworks.find((a) => a.id === order.artworkId);
@@ -1443,12 +1520,13 @@ app.post(
         const s = req.body.shipping;
         const method: ShippingMethod =
           s.method === 'self_pickup' ? 'self_pickup' : 'cargo_volumetric';
+        const framePrice = order.framePrice || 0;
         const quote = calculateShippingQuote(artwork, db.settings, {
           method,
           destinationCity: sanitizeText(s.destinationCity, 80) || 'Jabodetabek (Greater Jakarta)',
           woodenCrateSelected: Boolean(s.woodenCrateSelected),
           insuranceSelected: Boolean(s.insuranceSelected),
-          declaredValue: order.itemPrice,
+          declaredValue: order.itemPrice + framePrice,
         });
         order.shippingMethod = method;
         order.shippingDetails = {
@@ -1470,7 +1548,7 @@ app.post(
         };
         order.totalAmount = Math.max(
           0,
-          order.itemPrice - order.depositApplied + quote.totalShippingCost
+          order.itemPrice + framePrice - order.depositApplied + quote.totalShippingCost
         );
       }
     }
@@ -4289,6 +4367,37 @@ app.put('/api/admin/settings', requireAdmin('settings'), async (req: Authenticat
     if (cleanWalls.length > 0) {
       db.settings.roomWalls = cleanWalls;
     }
+  }
+  if (Array.isArray(b.frameOptions)) {
+    const cleanFrames: FrameOption[] = [];
+    const seenIds = new Set<string>();
+    for (const f of b.frameOptions.slice(0, 20)) {
+      if (!f || typeof f !== 'object') continue;
+      const rec = f as Record<string, unknown>;
+      const name = sanitizeText(rec.name, 60);
+      if (!name) continue;
+      let id = sanitizeText(rec.id, 60)
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]/g, '');
+      if (!id || seenIds.has(id)) {
+        id = `frame-${crypto.randomBytes(4).toString('hex')}`;
+      }
+      seenIds.add(id);
+      const rawColor = sanitizeText(rec.colorHex, 20).trim();
+      const colorHex = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor.toUpperCase() : '';
+      const rawPrice = Number(rec.priceIdr);
+      const priceIdr = Number.isFinite(rawPrice) ? Math.max(0, Math.round(rawPrice)) : 0;
+      const description = sanitizeText(rec.description, 140) || undefined;
+      cleanFrames.push({
+        id,
+        name,
+        colorHex,
+        priceIdr,
+        description,
+        enabled: Boolean(rec.enabled),
+      });
+    }
+    db.settings.frameOptions = cleanFrames;
   }
 
   addAuditLog(db, {

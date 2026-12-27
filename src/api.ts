@@ -290,6 +290,7 @@ export const api = {
       buyerEmail: string;
       buyerPhone: string;
       paymentMethod: string;
+      frameOptionId?: string;
       shipping: {
         method: ShippingMethod;
         destinationCity: string;
@@ -315,6 +316,7 @@ export const api = {
     buyerEmail: string;
     buyerPhone: string;
     paymentMethod: string;
+    frameOptionId?: string;
     shipping: {
       method: ShippingMethod;
       destinationCity: string;
@@ -332,6 +334,7 @@ export const api = {
 
   createCartOrders: (payload: {
     artworkIds: string[];
+    frameSelections?: Record<string, string>;
     buyerName: string;
     buyerEmail: string;
     buyerPhone: string;
@@ -367,6 +370,7 @@ export const api = {
       paymentStage?: RentalPaymentStage;
       shippingMode?: RentalShippingMode;
       buyerPhone?: string;
+      frameOptionId?: string;
       currency?: SupportedCurrency;
       shipping?: {
         method: ShippingMethod;
